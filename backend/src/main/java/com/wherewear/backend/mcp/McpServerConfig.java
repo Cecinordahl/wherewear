@@ -1,0 +1,60 @@
+package com.wherewear.backend.mcp;
+
+import io.modelcontextprotocol.common.McpTransportContext;
+import io.modelcontextprotocol.server.McpServer;
+import io.modelcontextprotocol.server.McpStatelessSyncServer;
+import io.modelcontextprotocol.server.transport.HttpServletStatelessServerTransport;
+import io.modelcontextprotocol.spec.McpSchema.ServerCapabilities;
+import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.boot.web.servlet.ServletRegistrationBean;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+import java.util.Map;
+
+/**
+ * Wires the MCP server for the Claude connector at /mcp.
+ *
+ * Stateless Streamable HTTP: every tool is a read-only lookup, so there are
+ * no sessions to keep - survives restarts/redeploys without clients noticing.
+ * Authentication happens in McpAuthFilter before the servlet is reached.
+ */
+@Configuration
+public class McpServerConfig {
+
+    static final String SERVER_NAME = "wherewear";
+    static final String SERVER_VERSION = "0.1.0";
+
+    @Bean
+    public HttpServletStatelessServerTransport mcpTransport() {
+        return HttpServletStatelessServerTransport.builder()
+                .messageEndpoint(McpUserContext.ENDPOINT)
+                .contextExtractor(McpServerConfig::extractUserContext)
+                .build();
+    }
+
+    @Bean(destroyMethod = "close")
+    public McpStatelessSyncServer mcpServer(HttpServletStatelessServerTransport mcpTransport, WardrobeMcpTools tools) {
+        return McpServer.sync(mcpTransport)
+                .serverInfo(SERVER_NAME, SERVER_VERSION)
+                .instructions("Wherewear tracks what clothes and gear the user keeps at each of their places. "
+                        + "When making a packing list for a trip to one of those places, call list_locations, "
+                        + "then list_items for the destination, and leave out what is already there.")
+                .capabilities(ServerCapabilities.builder().tools(false).build())
+                .tools(tools.toolSpecifications())
+                .build();
+    }
+
+    @Bean
+    public ServletRegistrationBean<HttpServletStatelessServerTransport> mcpServlet(
+            HttpServletStatelessServerTransport mcpTransport) {
+        return new ServletRegistrationBean<>(mcpTransport, McpUserContext.ENDPOINT);
+    }
+
+    static McpTransportContext extractUserContext(HttpServletRequest request) {
+        Object userId = request.getAttribute(McpUserContext.USER_ID_ATTRIBUTE);
+        return userId == null
+                ? McpTransportContext.EMPTY
+                : McpTransportContext.create(Map.of(McpUserContext.USER_ID_ATTRIBUTE, userId));
+    }
+}

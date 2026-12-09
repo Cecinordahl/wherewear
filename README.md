@@ -209,6 +209,44 @@ Photos are identified **one at a time** to stay within Gemini's free-tier rate l
 
 ---
 
+## 11. Claude connector (MCP) (optional)
+
+Exposes your inventory to Claude as a custom connector, so Claude can make a packing list that skips what's already at the destination ("what do I have in Bergen?").
+
+- Endpoint: `POST /mcp` - MCP Streamable HTTP, **stateless** (no sessions, survives redeploys).
+- Tools (read-only): `list_locations`, `list_items(location, category?)`. Items come back grouped by category, **without photos** (base64 would flood Claude's context).
+- Code: `mcp/` (server wiring + tools) and `security/McpAuthFilter` + `McpCredentialResolver`.
+
+**Auth - personal API key ("option A").** Claude can't get a Firebase ID token, so `/mcp` has its own guard. Only a SHA-256 **hash** of the key is configured - the key itself lives only in Claude's connector URL.
+
+1. Generate a key and its hash:
+   ```bash
+   KEY=$(openssl rand -hex 32); echo "key:  $KEY"
+   echo -n "$KEY" | sha256sum | cut -d' ' -f1
+   ```
+2. Find your Firebase uid: Firebase console → **Authentication → Users** → *User UID* column.
+3. In Coolify, add the env var to the backend and redeploy:
+   ```
+   WHEREWEAR_MCP_API_KEYS=<sha256-hash>:<firebase-uid>
+   ```
+   (Comma-separate several `hash:uid` pairs to rotate keys without downtime.)
+4. In Claude: **Settings → Connectors → Add custom connector** → URL `https://<your-backend-domain>/mcp?key=<KEY>`.
+
+The key is accepted as `Authorization: Bearer <key>` or as the `key` query parameter - Claude's connector form only takes a URL, so the query parameter is what Claude uses. Trade-off: query strings can end up in proxy access logs (Cloudflare, Coolify's Traefik). Fine for a personal tool; rotate the key if a log leaks.
+
+**Moving to OAuth later ("option B").** Write a second `McpCredentialResolver` that validates an OAuth access token, make it the active bean, and add the `/.well-known/oauth-protected-resource` metadata endpoint Claude uses to discover the authorization server. `McpAuthFilter`, the tools and everything else stay as they are.
+
+**Verify after deploy:**
+```bash
+curl -s -X POST "https://<your-backend-domain>/mcp" \
+  -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
+```
+Expect a JSON list with both tools. A `401` means the hash/uid env var is missing or wrong.
+
+---
+
 ## GDPR / privacy notes
 
 *Not legal advice — flagging what I see and how the code addresses it, so you can decide if you want a lawyer's opinion before inviting others.*
@@ -219,6 +257,7 @@ Photos are identified **one at a time** to stay within Gemini's free-tier rate l
 - **Data deletion**: there's currently no "delete my account and all my data" endpoint. Flag this as a **before-you-invite-others checklist item** — worth adding a `DELETE /api/me` that cascades through locations/items/templates/packingLists for that `userId`, since GDPR gives users a right to erasure once more than one person's data is involved.
 - **Data minimization**: the model stores what's needed (item names, categories, locations, and now optionally a product photo) — no location coordinates, no tracking.
 - **Third-party data flow (receipt/photo import)**: receipt and clothing photos are sent to Google's Gemini API for identification. Note that on Gemini's free tier Google may use submitted content to improve its products.
+- **Third-party data flow (Claude connector)**: when the MCP connector is enabled, item names, brands, categories and location names are sent to Anthropic whenever Claude calls the tools. Photos are never sent. Opt-in: nothing flows unless `WHEREWEAR_MCP_API_KEYS` is set and the connector is added in Claude.
 - **Third-party data flow (product photo lookup)**: using the optional photo-search feature sends the photo to SerpAPI (and briefly, to the anonymous file host 0x0.st) — both outside Google's ecosystem. This is opt-in per item (only triggered when you tap 📷) and only relevant once this feature is in use; worth knowing if you ever write a privacy notice for other users.
 
 ---

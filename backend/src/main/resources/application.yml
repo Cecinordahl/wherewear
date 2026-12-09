@@ -26,6 +26,11 @@ wherewear:
     # override via env var if the alias itself is ever removed. See README
     # "Receipt import" section.
     model: ${GEMINI_MODEL:gemini-flash-latest}
+  mcp:
+    # Claude connector API keys: comma-separated "sha256hex:firebaseUid" pairs.
+    # Only hashes live here, never raw keys. Empty = /mcp rejects everything.
+    # See README "Claude connector (MCP)" section for generating one.
+    api-keys: ${WHEREWEAR_MCP_API_KEYS:}
 
 spring:
   servlet:
