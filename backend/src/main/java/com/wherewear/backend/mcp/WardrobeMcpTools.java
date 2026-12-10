@@ -9,10 +9,15 @@ import io.modelcontextprotocol.common.McpTransportContext;
 import io.modelcontextprotocol.server.McpStatelessServerFeatures.SyncToolSpecification;
 import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
+import io.modelcontextprotocol.spec.McpSchema.Content;
+import io.modelcontextprotocol.spec.McpSchema.ImageContent;
+import io.modelcontextprotocol.spec.McpSchema.TextContent;
 import io.modelcontextprotocol.spec.McpSchema.Tool;
 import io.modelcontextprotocol.spec.McpSchema.ToolAnnotations;
 import org.springframework.stereotype.Component;
+import org.springframework.web.server.ResponseStatusException;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -39,6 +44,10 @@ public class WardrobeMcpTools {
 
     static final String LIST_LOCATIONS = "list_locations";
     static final String LIST_ITEMS = "list_items";
+    static final String GET_ITEM_PHOTOS = "get_item_photos";
+    static final int MAX_PHOTOS_PER_CALL = 6;
+
+    private static final String JPEG_DATA_URL_PREFIX = "data:image/jpeg;base64,";
 
     private static final ToolAnnotations READ_ONLY = ToolAnnotations.builder()
             .readOnlyHint(true)
@@ -63,7 +72,8 @@ public class WardrobeMcpTools {
     public List<SyncToolSpecification> toolSpecifications() {
         return List.of(
                 new SyncToolSpecification(listLocationsTool(), this::listLocations),
-                new SyncToolSpecification(listItemsTool(), this::listItems)
+                new SyncToolSpecification(listItemsTool(), this::listItems),
+                new SyncToolSpecification(getItemPhotosTool(), this::getItemPhotos)
         );
     }
 
@@ -85,11 +95,32 @@ public class WardrobeMcpTools {
                 .description("Lists the clothes and gear the user already has at one location, grouped by category, "
                         + "plus the categories that location allows. Use it when making a packing list: anything "
                         + "listed here is already at the destination and does not need to be packed. Each item has "
-                        + "an id for update_item, move_item and delete_item - never show ids to the user.")
+                        + "an id for get_item_photos, update_item, move_item and delete_item - never show ids to "
+                        + "the user - and hasPhoto, telling whether get_item_photos can show it.")
                 .inputSchema(objectSchema(Map.of(
                         "location", stringProperty("Location name as returned by list_locations (case-insensitive)."),
                         "category", stringProperty("Optional: only return items in this category (case-insensitive).")),
                         List.of("location")))
+                .annotations(READ_ONLY)
+                .build();
+    }
+
+    private static Tool getItemPhotosTool() {
+        return Tool.builder()
+                .name(GET_ITEM_PHOTOS)
+                .title("Show item photos")
+                .description("Returns the photos of up to " + MAX_PHOTOS_PER_CALL + " items so you can see them - "
+                        + "e.g. to suggest outfits that go together, or to tell similar items apart. Only items "
+                        + "with hasPhoto true (from list_items) have one. Each photo is preceded by a line naming "
+                        + "the item.")
+                .inputSchema(objectSchema(Map.of(
+                        "item_ids", Map.of(
+                                "type", "array",
+                                "items", Map.of("type", "string"),
+                                "minItems", 1,
+                                "maxItems", MAX_PHOTOS_PER_CALL,
+                                "description", "Item ids from list_items. Never show them to the user.")),
+                        List.of("item_ids")))
                 .annotations(READ_ONLY)
                 .build();
     }
@@ -131,14 +162,70 @@ public class WardrobeMcpTools {
         return support.success(new LocationInventory(location.get().name(), itemCount, categories, itemsByCategory));
     }
 
+    CallToolResult getItemPhotos(McpTransportContext context, CallToolRequest request) {
+        String userId = McpUserContext.requireUserId(context);
+        List<String> itemIds = stringListArgument(request, "item_ids");
+        if (itemIds.isEmpty()) {
+            return error("Missing required argument 'item_ids'.");
+        }
+        if (itemIds.size() > MAX_PHOTOS_PER_CALL) {
+            return error("At most " + MAX_PHOTOS_PER_CALL + " photos per call - split into several calls.");
+        }
+
+        List<Content> content = new ArrayList<>();
+        for (String itemId : itemIds) {
+            Optional<InventoryItemResponse> item = findOwnedItem(userId, itemId);
+            if (item.isEmpty()) {
+                content.add(new TextContent("Item " + itemId + ": not found."));
+            } else if (!hasJpegPhoto(item.get())) {
+                content.add(new TextContent(describe(item.get()) + ": no photo."));
+            } else {
+                content.add(new TextContent(describe(item.get()) + ":"));
+                content.add(new ImageContent(null,
+                        item.get().photoDataUrl().substring(JPEG_DATA_URL_PREFIX.length()), "image/jpeg"));
+            }
+        }
+        return CallToolResult.builder().content(content).isError(false).build();
+    }
+
+    /** One missing or foreign id shouldn't fail the whole batch - report it per item instead. */
+    private Optional<InventoryItemResponse> findOwnedItem(String userId, String itemId) {
+        try {
+            return Optional.of(inventoryItemService.get(userId, itemId));
+        } catch (ResponseStatusException e) {
+            return Optional.empty();
+        }
+    }
+
+    private static List<String> stringListArgument(CallToolRequest request, String name) {
+        if (request.arguments() == null || !(request.arguments().get(name) instanceof List<?> values)) {
+            return List.of();
+        }
+        return values.stream()
+                .filter(String.class::isInstance)
+                .map(String.class::cast)
+                .filter(value -> !value.isBlank())
+                .distinct()
+                .toList();
+    }
+
+    private static boolean hasJpegPhoto(InventoryItemResponse item) {
+        return item.photoDataUrl() != null && item.photoDataUrl().startsWith(JPEG_DATA_URL_PREFIX);
+    }
+
+    private static String describe(InventoryItemResponse item) {
+        String brand = item.brand() == null ? "" : " (" + item.brand() + ")";
+        return item.name() + brand + " - " + item.category();
+    }
+
     private static WardrobeItem toWardrobeItem(InventoryItemResponse item) {
-        return new WardrobeItem(item.id(), item.name(), item.brand());
+        return new WardrobeItem(item.id(), item.name(), item.brand(), hasJpegPhoto(item));
     }
 
     record LocationSummary(String name, String type, String icon) {
     }
 
-    record WardrobeItem(String id, String name, String brand) {
+    record WardrobeItem(String id, String name, String brand, boolean hasPhoto) {
     }
 
     record LocationInventory(String location, int itemCount, List<String> categories,
