@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="no">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>WhereWear</title>
+<style>
+  /* Host tokens (applyHostStyleVariables) with fallbacks for hosts that send none. */
+  :root {
+    --ww-bg: var(--color-background-primary, #ffffff);
+    --ww-card: var(--color-background-secondary, #f5f4ed);
+    --ww-thumb: var(--color-background-tertiary, #faf9f5);
+    --ww-fg: var(--color-text-primary, #141413);
+    --ww-muted: var(--color-text-tertiary, #73726c);
+    --ww-border: var(--color-border-tertiary, rgba(31, 30, 29, .15));
+    --ww-inverse-bg: var(--color-background-inverse, #141413);
+    --ww-inverse-fg: var(--color-text-inverse, #ffffff);
+    --ww-radius: var(--border-radius-lg, 10px);
+    --ww-font: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
+  }
+  :root[data-theme="dark"] {
+    --ww-bg: var(--color-background-primary, #30302e);
+    --ww-card: var(--color-background-secondary, #262624);
+    --ww-thumb: var(--color-background-tertiary, #141413);
+    --ww-fg: var(--color-text-primary, #faf9f5);
+    --ww-muted: var(--color-text-tertiary, #9c9a92);
+    --ww-border: var(--color-border-tertiary, rgba(222, 220, 209, .15));
+    --ww-inverse-bg: var(--color-background-inverse, #faf9f5);
+    --ww-inverse-fg: var(--color-text-inverse, #141413);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: transparent; }
+  body { color: var(--ww-fg); font: 14px/1.4 var(--ww-font); }
+  #root { padding: 12px; }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+  h1 { font-size: 16px; font-weight: 600; margin: 0; }
+  .count { color: var(--ww-muted); font-size: 13px; }
+  .chips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; margin-bottom: 10px; scrollbar-width: none; }
+  .chips::-webkit-scrollbar { display: none; }
+  .chip {
+    flex: none; min-height: 36px; border: 1px solid var(--ww-border); border-radius: 999px; padding: 0 14px;
+    font: inherit; font-size: 13px; background: var(--ww-card); color: var(--ww-fg); cursor: pointer;
+  }
+  .chip[aria-pressed="true"] { background: var(--ww-inverse-bg); color: var(--ww-inverse-fg); border-color: transparent; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; }
+  .card {
+    background: var(--ww-card); border: 1px solid var(--ww-border); border-radius: var(--ww-radius);
+    overflow: hidden; cursor: pointer; text-align: left; padding: 0; font: inherit; color: inherit;
+  }
+  .thumb {
+    aspect-ratio: 1; display: grid; place-items: center; background: var(--ww-thumb);
+    color: var(--ww-muted); font-size: 26px; font-weight: 600;
+  }
+  .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .thumb.loading { animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .5; } }
+  .meta { padding: 6px 8px 8px; }
+  .name { font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .brand { color: var(--ww-muted); font-size: 12px; min-height: 1.4em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .more {
+    display: block; width: 100%; min-height: 44px; margin-top: 10px; border: 0; border-radius: var(--ww-radius);
+    background: var(--ww-inverse-bg); color: var(--ww-inverse-fg); font: inherit; font-weight: 600; cursor: pointer;
+  }
+  .more[hidden] { display: none; }
+  .status { color: var(--ww-muted); padding: 16px 0; text-align: center; }
+  .status:empty { display: none; }
+  .detail {
+    position: fixed; inset: 0; background: rgba(0, 0, 0, .85); display: none; flex-direction: column;
+    align-items: center; justify-content: center; gap: 10px; padding: 16px; cursor: zoom-out;
+  }
+  .detail.open { display: flex; }
+  .detail img { max-width: 100%; max-height: 80vh; border-radius: var(--ww-radius); }
+  .detail p { color: #fff; margin: 0; text-align: center; }
+</style>
+</head>
+<body>
+<div id="root">
+  <header>
+    <h1 id="title">WhereWear</h1>
+    <span class="count" id="count"></span>
+  </header>
+  <div class="chips" id="chips" role="toolbar" aria-label="Kategorier"></div>
+  <div class="grid" id="grid"></div>
+  <button class="more" id="more" hidden></button>
+  <div class="status" id="status">Laster inventar …</div>
+</div>
+<div class="detail" id="detail" role="dialog" aria-modal="true">
+  <img id="detail-img" alt="">
+  <p id="detail-caption"></p>
+</div>
+<!-- SCRIPT -->
+</body>
+</html>

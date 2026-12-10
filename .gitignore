@@ -10,6 +10,7 @@ backend/target/
 
 # Frontend (Node / Vite)
 frontend/node_modules/
+mcp-app/node_modules/
 frontend/dist/
 frontend/.vite/
 
