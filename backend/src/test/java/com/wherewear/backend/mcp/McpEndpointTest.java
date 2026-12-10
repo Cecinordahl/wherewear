@@ -6,6 +6,7 @@ import com.wherewear.backend.dto.InventoryItemDtos.InventoryItemResponse;
 import com.wherewear.backend.dto.LocationDtos.LocationResponse;
 import com.wherewear.backend.model.LocationType;
 import com.wherewear.backend.security.McpAuthFilter;
+import com.wherewear.backend.service.CategoryService;
 import com.wherewear.backend.service.InventoryItemService;
 import com.wherewear.backend.service.LocationService;
 import io.modelcontextprotocol.server.McpStatelessSyncServer;
@@ -18,6 +19,7 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
@@ -41,6 +43,7 @@ class McpEndpointTest {
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final LocationService locationService = mock(LocationService.class);
     private final InventoryItemService inventoryItemService = mock(InventoryItemService.class);
+    private final CategoryService categoryService = mock(CategoryService.class);
 
     private HttpServletStatelessServerTransport transport;
     private McpStatelessSyncServer server;
@@ -50,7 +53,10 @@ class McpEndpointTest {
     void setUp() {
         McpServerConfig config = new McpServerConfig();
         transport = config.mcpTransport();
-        server = config.mcpServer(transport, new WardrobeMcpTools(locationService, inventoryItemService, objectMapper));
+        McpToolSupport support = new McpToolSupport(objectMapper);
+        server = config.mcpServer(transport,
+                new WardrobeMcpTools(locationService, inventoryItemService, categoryService, support),
+                new WardrobeEditMcpTools(locationService, inventoryItemService, categoryService, support));
         authFilter = new McpAuthFilter(request ->
                 ("Bearer " + VALID_KEY).equals(request.getHeader("Authorization")) ? Optional.of(USER) : Optional.empty());
 
@@ -84,8 +90,11 @@ class McpEndpointTest {
         assertThat(init.at("/result/serverInfo/name").asText()).isEqualTo("wherewear");
 
         JsonNode tools = result(post(rpc(2, "tools/list", "{}"), VALID_KEY));
-        assertThat(tools.at("/result/tools").findValuesAsText("name"))
-                .containsExactlyInAnyOrder("list_locations", "list_items");
+        List<String> toolNames = new ArrayList<>();
+        tools.at("/result/tools").forEach(tool -> toolNames.add(tool.get("name").asText()));
+        assertThat(toolNames)
+                .containsExactlyInAnyOrder("list_locations", "list_items",
+                        "add_item", "update_item", "move_item", "delete_item");
     }
 
     @Test
@@ -101,6 +110,7 @@ class McpEndpointTest {
         assertThat(payload.at("/itemsByCategory/Sko").findValuesAsText("name"))
                 .containsExactly("Joggesko", "Gummistøvler");
         assertThat(text).doesNotContain("base64").doesNotContain("photo");
+        assertThat(payload.at("/itemsByCategory/Sko/0/id").asText()).isEqualTo("i1");
     }
 
     @Test

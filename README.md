@@ -211,11 +211,12 @@ Photos are identified **one at a time** to stay within Gemini's free-tier rate l
 
 ## 11. Claude connector (MCP) (optional)
 
-Exposes your inventory to Claude as a custom connector, so Claude can make a packing list that skips what's already at the destination ("what do I have in Bergen?").
+Exposes your inventory to Claude as a custom connector, so Claude can make a packing list that skips what's already at the destination ("what do I have in Bergen?") and keep the inventory up to date ("add a rain jacket in Bergen").
 
 - Endpoint: `POST /mcp` - MCP Streamable HTTP, **stateless** (no sessions, survives redeploys).
-- Tools (read-only): `list_locations`, `list_items(location, category?)`. Items come back grouped by category, **without photos** (base64 would flood Claude's context).
-- Code: `mcp/` (server wiring + tools) and `security/McpAuthFilter` + `McpCredentialResolver`.
+- Read tools: `list_locations`, `list_items(location, category?)`. Items come back grouped by category with their ids and the location's valid categories, **without photos** (base64 would flood Claude's context).
+- Edit tools: `add_item`, `update_item` (partial - only sent fields change), `move_item`, `delete_item` (marked destructive, so Claude confirms first). Categories must already exist for the location's type - the tools reject unknown ones instead of creating categories from model output. Add new categories in the app.
+- Code: `mcp/` (server wiring, `WardrobeMcpTools` for reads, `WardrobeEditMcpTools` for edits) and `security/McpAuthFilter` + `McpCredentialResolver`.
 
 **Auth - personal API key ("option A").** Claude can't get a Firebase ID token, so `/mcp` has its own guard. Only a SHA-256 **hash** of the key is configured - the key itself lives only in Claude's connector URL.
 
@@ -243,7 +244,7 @@ curl -s -X POST "https://<your-backend-domain>/mcp" \
   -H "Accept: application/json, text/event-stream" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
 ```
-Expect a JSON list with both tools. A `401` means the hash/uid env var is missing or wrong.
+Expect a JSON list with all six tools. A `401` means the hash/uid env var is missing or wrong.
 
 ---
 

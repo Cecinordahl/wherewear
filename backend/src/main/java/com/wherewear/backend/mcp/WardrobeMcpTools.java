@@ -1,9 +1,8 @@
 package com.wherewear.backend.mcp;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.wherewear.backend.dto.InventoryItemDtos.InventoryItemResponse;
 import com.wherewear.backend.dto.LocationDtos.LocationResponse;
+import com.wherewear.backend.service.CategoryService;
 import com.wherewear.backend.service.InventoryItemService;
 import com.wherewear.backend.service.LocationService;
 import io.modelcontextprotocol.common.McpTransportContext;
@@ -20,13 +19,20 @@ import java.util.Optional;
 import java.util.TreeMap;
 import java.util.stream.Collectors;
 
+import static com.wherewear.backend.mcp.McpToolSupport.error;
+import static com.wherewear.backend.mcp.McpToolSupport.findLocation;
+import static com.wherewear.backend.mcp.McpToolSupport.objectSchema;
+import static com.wherewear.backend.mcp.McpToolSupport.stringArgument;
+import static com.wherewear.backend.mcp.McpToolSupport.stringProperty;
+import static com.wherewear.backend.mcp.McpToolSupport.unknownLocation;
+
 /**
  * Read-only MCP tools exposing what the user keeps at each location, so
  * Claude can build packing lists that skip what's already there.
  *
- * Thin adapter over LocationService / InventoryItemService: no business
- * logic here, only argument parsing and mapping to compact, photo-free
- * responses (photoDataUrl is base64 and would flood the model's context).
+ * Thin adapter over the services: no business logic here, only argument
+ * parsing and mapping to compact, photo-free responses (photoDataUrl is
+ * base64 and would flood the model's context).
  */
 @Component
 public class WardrobeMcpTools {
@@ -43,13 +49,15 @@ public class WardrobeMcpTools {
 
     private final LocationService locationService;
     private final InventoryItemService inventoryItemService;
-    private final ObjectMapper objectMapper;
+    private final CategoryService categoryService;
+    private final McpToolSupport support;
 
     public WardrobeMcpTools(LocationService locationService, InventoryItemService inventoryItemService,
-                            ObjectMapper objectMapper) {
+                            CategoryService categoryService, McpToolSupport support) {
         this.locationService = locationService;
         this.inventoryItemService = inventoryItemService;
-        this.objectMapper = objectMapper;
+        this.categoryService = categoryService;
+        this.support = support;
     }
 
     public List<SyncToolSpecification> toolSpecifications() {
@@ -64,8 +72,8 @@ public class WardrobeMcpTools {
                 .name(LIST_LOCATIONS)
                 .title("List wardrobe locations")
                 .description("Lists the places where the user keeps clothes and gear (e.g. Bergen, Spania, Fjellet). "
-                        + "Call this first to get valid location names for list_items.")
-                .inputSchema(Map.of("type", "object", "properties", Map.of()))
+                        + "Call this first to get valid location names for the other tools.")
+                .inputSchema(objectSchema(Map.of(), List.of()))
                 .annotations(READ_ONLY)
                 .build();
     }
@@ -74,19 +82,14 @@ public class WardrobeMcpTools {
         return Tool.builder()
                 .name(LIST_ITEMS)
                 .title("List items at a location")
-                .description("Lists the clothes and gear the user already has at one location, grouped by category. "
-                        + "Use it when making a packing list: anything listed here is already at the destination "
-                        + "and does not need to be packed.")
-                .inputSchema(Map.of(
-                        "type", "object",
-                        "properties", Map.of(
-                                "location", Map.of(
-                                        "type", "string",
-                                        "description", "Location name as returned by list_locations (case-insensitive)."),
-                                "category", Map.of(
-                                        "type", "string",
-                                        "description", "Optional: only return items in this category (case-insensitive).")),
-                        "required", List.of("location")))
+                .description("Lists the clothes and gear the user already has at one location, grouped by category, "
+                        + "plus the categories that location allows. Use it when making a packing list: anything "
+                        + "listed here is already at the destination and does not need to be packed. Each item has "
+                        + "an id for update_item, move_item and delete_item - never show ids to the user.")
+                .inputSchema(objectSchema(Map.of(
+                        "location", stringProperty("Location name as returned by list_locations (case-insensitive)."),
+                        "category", stringProperty("Optional: only return items in this category (case-insensitive).")),
+                        List.of("location")))
                 .annotations(READ_ONLY)
                 .build();
     }
@@ -96,7 +99,7 @@ public class WardrobeMcpTools {
         List<LocationSummary> locations = locationService.listForUser(userId).stream()
                 .map(l -> new LocationSummary(l.name(), l.type() == null ? null : l.type().name(), l.icon()))
                 .toList();
-        return success(locations);
+        return support.success(locations);
     }
 
     CallToolResult listItems(McpTransportContext context, CallToolRequest request) {
@@ -107,12 +110,9 @@ public class WardrobeMcpTools {
         }
 
         List<LocationResponse> locations = locationService.listForUser(userId);
-        Optional<LocationResponse> location = locations.stream()
-                .filter(l -> l.name() != null && l.name().trim().equalsIgnoreCase(locationName.get()))
-                .findFirst();
+        Optional<LocationResponse> location = findLocation(locations, locationName.get());
         if (location.isEmpty()) {
-            String known = locations.stream().map(LocationResponse::name).collect(Collectors.joining(", "));
-            return error("Unknown location '" + locationName.get() + "'. Known locations: " + known + ".");
+            return unknownLocation(locationName.get(), locations);
         }
 
         Optional<String> category = stringArgument(request, "category");
@@ -124,43 +124,24 @@ public class WardrobeMcpTools {
                         TreeMap::new,
                         Collectors.mapping(WardrobeMcpTools::toWardrobeItem, Collectors.toList())));
 
+        List<String> categories = location.get().type() == null
+                ? List.of()
+                : categoryService.listForLocationType(userId, location.get().type());
         int itemCount = itemsByCategory.values().stream().mapToInt(List::size).sum();
-        return success(new LocationInventory(location.get().name(), itemCount, itemsByCategory));
+        return support.success(new LocationInventory(location.get().name(), itemCount, categories, itemsByCategory));
     }
 
     private static WardrobeItem toWardrobeItem(InventoryItemResponse item) {
-        return new WardrobeItem(item.name(), item.brand());
-    }
-
-    private static Optional<String> stringArgument(CallToolRequest request, String name) {
-        Map<String, Object> arguments = request.arguments();
-        if (arguments == null || !(arguments.get(name) instanceof String value) || value.isBlank()) {
-            return Optional.empty();
-        }
-        return Optional.of(value.trim());
-    }
-
-    private CallToolResult success(Object payload) {
-        try {
-            return CallToolResult.builder()
-                    .addTextContent(objectMapper.writeValueAsString(payload))
-                    .isError(false)
-                    .build();
-        } catch (JsonProcessingException e) {
-            throw new IllegalStateException("Failed to serialize MCP tool result", e);
-        }
-    }
-
-    private static CallToolResult error(String message) {
-        return CallToolResult.builder().addTextContent(message).isError(true).build();
+        return new WardrobeItem(item.id(), item.name(), item.brand());
     }
 
     record LocationSummary(String name, String type, String icon) {
     }
 
-    record WardrobeItem(String name, String brand) {
+    record WardrobeItem(String id, String name, String brand) {
     }
 
-    record LocationInventory(String location, int itemCount, Map<String, List<WardrobeItem>> itemsByCategory) {
+    record LocationInventory(String location, int itemCount, List<String> categories,
+                             Map<String, List<WardrobeItem>> itemsByCategory) {
     }
 }

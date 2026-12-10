@@ -4,8 +4,10 @@ import com.wherewear.backend.dto.InventoryItemDtos.InventoryItemRequest;
 import com.wherewear.backend.dto.InventoryItemDtos.InventoryItemResponse;
 import com.wherewear.backend.dto.InventoryItemDtos.InventoryItemUpdateRequest;
 import com.wherewear.backend.model.InventoryItem;
+import com.wherewear.backend.model.Location;
 import com.wherewear.backend.productlookup.ProductLookupService;
 import com.wherewear.backend.repository.InventoryItemRepository;
+import com.wherewear.backend.repository.LocationRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -24,11 +26,18 @@ public class InventoryItemService {
     private static final int MAX_PHOTO_DATA_URL_LENGTH = 700_000;
 
     private final InventoryItemRepository inventoryItemRepository;
+    private final LocationRepository locationRepository;
     private final ProductLookupService productLookupService;
 
-    public InventoryItemService(InventoryItemRepository inventoryItemRepository, ProductLookupService productLookupService) {
+    public InventoryItemService(InventoryItemRepository inventoryItemRepository, LocationRepository locationRepository,
+                                ProductLookupService productLookupService) {
         this.inventoryItemRepository = inventoryItemRepository;
+        this.locationRepository = locationRepository;
         this.productLookupService = productLookupService;
+    }
+
+    public InventoryItemResponse get(String userId, String itemId) {
+        return toResponse(requireOwned(userId, itemId));
     }
 
     public List<InventoryItemResponse> listForLocation(String userId, String locationId) {
@@ -52,6 +61,20 @@ public class InventoryItemService {
         existing.setCategory(request.category());
         existing.setName(request.name());
         existing.setBrand(blankToNull(request.brand()));
+        existing.setUpdatedAt(null);
+        return toResponse(inventoryItemRepository.save(existing));
+    }
+
+    /**
+     * Moves an item to another of the user's locations. Category is passed
+     * explicitly because category sets differ per location type (FLIGHT vs
+     * CABIN), so the old category may not exist at the target.
+     */
+    public InventoryItemResponse move(String userId, String itemId, String targetLocationId, String category) {
+        InventoryItem existing = requireOwned(userId, itemId);
+        requireOwnedLocation(userId, targetLocationId);
+        existing.setLocationId(targetLocationId);
+        existing.setCategory(category);
         existing.setUpdatedAt(null);
         return toResponse(inventoryItemRepository.save(existing));
     }
@@ -84,6 +107,16 @@ public class InventoryItemService {
             throw new ResponseStatusException(FORBIDDEN, "Not your item");
         }
         return item;
+    }
+
+    private void requireOwnedLocation(String userId, String locationId) {
+        Location location = locationRepository.findById(locationId);
+        if (location == null) {
+            throw new ResponseStatusException(NOT_FOUND, "Location not found");
+        }
+        if (!location.getUserId().equals(userId)) {
+            throw new ResponseStatusException(FORBIDDEN, "Not your location");
+        }
     }
 
     private static InventoryItemResponse toResponse(InventoryItem item) {
