@@ -83,24 +83,23 @@ firebase deploy --only firestore
 
 ---
 
-## 6. Deploying the backend to Render (free tier)
+## 6. Deploying the backend (self-hosted: Coolify + Cloudflare Tunnel)
 
-1. Push this repo to GitHub (if you haven't already).
-2. Go to [dashboard.render.com](https://dashboard.render.com) → **New +** → **Web Service** → connect your GitHub repo.
-3. Render should detect `render.yaml` at the repo root and offer to create the service from it (a "Blueprint"). If it doesn't, create the service manually with:
-   - **Root Directory**: leave blank (repo root)
-   - **Environment**: Docker
-   - **Dockerfile Path**: `backend/Dockerfile`
-   - **Docker Build Context Directory**: `backend`
-   - **Plan**: Free
-4. Under the service's **Environment** tab, add:
-   - `FIREBASE_SERVICE_ACCOUNT_JSON` — paste the **entire contents** of the service-account JSON file from step 1.6, as a single value.
-   - `WHEREWEAR_ALLOWED_ORIGINS` — `https://wherewear.vercel.app` (already set if using the Blueprint).
-   - `SERPAPI_API_KEY` — optional, only needed for the product photo lookup feature (see step 8).
-   - `GEMINI_API_KEY` — optional, only needed for the receipt import feature (see step 10).
-5. Deploy. Note the resulting URL, e.g. `https://wherewear-backend.onrender.com` — you'll need it in step 7.
+The backend runs on a home server under [Coolify](https://coolify.io), exposed to the internet through a Cloudflare Tunnel - no open ports at home. (It used to run on Render's free tier; that's gone, along with the cold starts.)
 
-**Free-tier limitation to know about:** Render's free web services "sleep" after ~15 minutes of no traffic, and the next request wakes it up — which can take 30-60 seconds (occasionally longer). The frontend handles this explicitly: right after sign-in, it polls `GET /api/health` (`frontend/src/components/BackendWakeGate.tsx`) and blocks the whole app behind a "Vekker serveren …" screen until the backend actually responds, so you can't submit a form into a sleeping backend and get a confusing failure. If it's still not responding after 90 seconds, it shows a retry button instead of waiting forever.
+1. **Coolify → New Resource → Application**, source **GitHub App** (`coolify-cnordahl`), repo `Cecinordahl/wherewear`, branch `main`.
+   - Use the GitHub App, not "Public Repository": only the App gets push webhooks, so only it can deploy on push. The App also needs repository access to this repo (github.com/settings/installations → Configure).
+   - For push-to-deploy, GitHub must be able to reach Coolify's webhook endpoint, so the Coolify dashboard needs a public hostname too (e.g. `coolify.cnordahl.com` through the tunnel), set as **Settings → Instance's Domain**. If you put Cloudflare Access in front of it, exempt `/webhooks/*`.
+2. **Build pack:** Dockerfile. **Base directory:** `/backend`. **Dockerfile:** `/Dockerfile`. **Port:** `8080`.
+3. **Environment Variables** (runtime, not build-time):
+   - `FIREBASE_SERVICE_ACCOUNT_JSON` - the **entire contents** of the service-account JSON file from step 1.6, as a single value.
+   - `WHEREWEAR_ALLOWED_ORIGINS` - `https://wherewear.vercel.app`
+   - `SERPAPI_API_KEY` - optional, product photo lookup (step 8).
+   - `GEMINI_API_KEY` - optional, receipt/photo import (step 10) and semantic search (step 11).
+   - `WHEREWEAR_MCP_API_KEYS` - optional, Claude connector (step 11).
+4. **Domain:** `https://wherewear-api.cnordahl.com`, routed by a Cloudflare Tunnel public hostname to the Coolify proxy. Deploy, then check `https://wherewear-api.cnordahl.com/api/health`.
+
+The frontend's `BackendWakeGate` (polls `/api/health` after sign-in) was built for Render's sleeping free tier. It's harmless on an always-on server - it passes on the first poll.
 
 ---
 
@@ -110,7 +109,7 @@ firebase deploy --only firestore
 2. Set **Root Directory** to `frontend`.
 3. Set the **Project Name** to `wherewear` — this is what makes the deployed URL `wherewear.vercel.app`.
 4. Under **Environment Variables**, add all the `VITE_FIREBASE_*` values from your `.env`, plus:
-   - `VITE_API_BASE_URL` = your Render URL from step 6.5 (e.g. `https://wherewear-backend.onrender.com`)
+   - `VITE_API_BASE_URL` = the backend URL from step 6.4 (`https://wherewear-api.cnordahl.com`)
 5. Deploy.
 6. Back in the Firebase console → **Authentication → Settings → Authorized domains**, add `wherewear.vercel.app` (Google sign-in only works from authorized domains).
 
@@ -165,7 +164,7 @@ For the photo-search path specifically, since SerpAPI's Google Lens engine needs
    ```bash
    FIREBASE_SERVICE_ACCOUNT_PATH=~/secrets/wherewear-firebase.json SERPAPI_API_KEY=your-key-here mvn spring-boot:run
    ```
-3. On Render: add `SERPAPI_API_KEY` as an environment variable (see step 6.4 above).
+3. In Coolify: add `SERPAPI_API_KEY` as an environment variable (see step 6.3 above).
 
 **Free-tier limit:** 100 searches/month total (text + photo searches share the same pool). Without a key configured, the feature just shows a friendly "not set up yet" message — everything else in the app works fine regardless.
 
@@ -197,7 +196,7 @@ Lets you bulk-add inventory items from a photo of a receipt instead of typing ea
    ```bash
    FIREBASE_SERVICE_ACCOUNT_PATH=~/secrets/wherewear-firebase.json GEMINI_API_KEY=your-key-here mvn spring-boot:run
    ```
-3. On Render: add `GEMINI_API_KEY` as an environment variable (see step 6.4 above).
+3. In Coolify: add `GEMINI_API_KEY` as an environment variable (see step 6.3 above).
 
 **Notes:** extraction quality depends on photo clarity and receipt layout - expect to correct a name or category occasionally, same "best-effort, you confirm" spirit as the other AI-assisted features. The model id is configurable via `GEMINI_MODEL` (defaults to `gemini-flash-latest`, Google's rolling alias for the current recommended flash model) in case Google ever retires that alias too - it already retired two pinned model names in 2026 (`gemini-2.0-flash`, then `gemini-2.5-flash`), which is why this now uses the alias instead of a version-pinned id. If you ever see a "Gemini request failed: 404" error, that's this - check [ai.google.dev/gemini-api/docs/models](https://ai.google.dev/gemini-api/docs/models) for the current model list and set `GEMINI_MODEL` accordingly. Without a key configured, the feature shows a friendly "not set up yet" message — everything else in the app works fine regardless.
 
