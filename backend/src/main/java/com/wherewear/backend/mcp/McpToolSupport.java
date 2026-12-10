@@ -2,6 +2,7 @@ package com.wherewear.backend.mcp;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.wherewear.backend.dto.InventoryItemDtos.InventoryItemResponse;
 import com.wherewear.backend.dto.LocationDtos.LocationResponse;
 import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
@@ -20,6 +21,8 @@ import java.util.stream.Collectors;
  */
 @Component
 class McpToolSupport {
+
+    static final String JPEG_DATA_URL_PREFIX = "data:image/jpeg;base64,";
 
     private final ObjectMapper objectMapper;
 
@@ -61,6 +64,22 @@ class McpToolSupport {
             return Optional.empty();
         }
         return Optional.of(value.trim());
+    }
+
+    static List<String> stringListArgument(CallToolRequest request, String name) {
+        if (request.arguments() == null || !(request.arguments().get(name) instanceof List<?> values)) {
+            return List.of();
+        }
+        return values.stream()
+                .filter(String.class::isInstance)
+                .map(String.class::cast)
+                .filter(value -> !value.isBlank())
+                .distinct()
+                .toList();
+    }
+
+    static boolean hasJpegPhoto(InventoryItemResponse item) {
+        return item.photoDataUrl() != null && item.photoDataUrl().startsWith(JPEG_DATA_URL_PREFIX);
     }
 
     /** True if the argument was sent at all - lets "" mean "clear" for optional fields. */

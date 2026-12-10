@@ -58,7 +58,8 @@ class McpEndpointTest {
         McpToolSupport support = new McpToolSupport(objectMapper);
         server = config.mcpServer(transport,
                 new WardrobeMcpTools(locationService, inventoryItemService, categoryService, support),
-                new WardrobeEditMcpTools(locationService, inventoryItemService, categoryService, support));
+                new WardrobeEditMcpTools(locationService, inventoryItemService, categoryService, support),
+                new ItemGridApp(locationService, inventoryItemService, support));
         authFilter = new McpAuthFilter(request ->
                 ("Bearer " + VALID_KEY).equals(request.getHeader("Authorization")) ? Optional.of(USER) : Optional.empty());
 
@@ -96,6 +97,7 @@ class McpEndpointTest {
         tools.at("/result/tools").forEach(tool -> toolNames.add(tool.get("name").asText()));
         assertThat(toolNames)
                 .containsExactlyInAnyOrder("list_locations", "list_items", "get_item_photos",
+                        "show_items", "get_item_thumbnails",
                         "add_item", "update_item", "move_item", "delete_item");
     }
 
@@ -113,6 +115,71 @@ class McpEndpointTest {
                 .containsExactly("Joggesko", "Gummistøvler");
         assertThat(text).doesNotContain("base64").doesNotContain("photo");
         assertThat(payload.at("/itemsByCategory/Sko/0/id").asText()).isEqualTo("i1");
+    }
+
+    @Test
+    void advertisesMcpAppsExtensionAndUiMetadata() throws Exception {
+        JsonNode init = result(post(rpc(20, "initialize", """
+                {"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}"""),
+                VALID_KEY));
+        assertThat(init.at("/result/capabilities/extensions/io.modelcontextprotocol~1ui/mimeTypes/0").asText())
+                .isEqualTo("text/html;profile=mcp-app");
+
+        JsonNode tools = result(post(rpc(21, "tools/list", "{}"), VALID_KEY)).at("/result/tools");
+        JsonNode showItems = toolNamed(tools, "show_items");
+        JsonNode thumbnails = toolNamed(tools, "get_item_thumbnails");
+        assertThat(showItems.at("/_meta/ui/resourceUri").asText()).isEqualTo("ui://wherewear/item-grid.html");
+        assertThat(showItems.at("/_meta/ui/visibility").isMissingNode()).isTrue();
+        assertThat(thumbnails.at("/_meta/ui/visibility/0").asText()).isEqualTo("app");
+        assertThat(thumbnails.at("/_meta/ui/visibility").size()).isEqualTo(1);
+    }
+
+    @Test
+    void servesGridHtmlAsMcpAppResource() throws Exception {
+        JsonNode read = result(post(rpc(22, "resources/read", """
+                {"uri":"ui://wherewear/item-grid.html"}"""), VALID_KEY));
+
+        JsonNode contents = read.at("/result/contents/0");
+        assertThat(contents.get("mimeType").asText()).isEqualTo("text/html;profile=mcp-app");
+        assertThat(contents.get("text").asText()).startsWith("<!DOCTYPE html>").contains("ui/initialize");
+        assertThat(contents.at("/_meta/ui/prefersBorder").asBoolean()).isTrue();
+    }
+
+    @Test
+    void showItemsReturnsStructuredItemsWithoutPhotoData() throws Exception {
+        JsonNode response = result(post(rpc(23, "tools/call", """
+                {"name":"show_items","arguments":{"location":"bergen"}}"""), VALID_KEY));
+
+        assertThat(response.at("/result/content/0/text").asText()).contains("3 items at Bergen (1 with photos)");
+        JsonNode items = response.at("/result/structuredContent/items");
+        assertThat(items.size()).isEqualTo(3);
+        assertThat(response.at("/result/structuredContent/location").asText()).isEqualTo("Bergen");
+        assertThat(response.toString()).doesNotContain("base64");
+    }
+
+    @Test
+    void thumbnailsToolReturnsDataUrlsForOwnedItemsWithPhotos() throws Exception {
+        when(inventoryItemService.get(USER, "i1")).thenReturn(
+                new InventoryItemResponse("i1", "loc-bergen", "Sko", "Joggesko", "Nike", "data:image/jpeg;base64,AAAA"));
+        when(inventoryItemService.get(USER, "i2")).thenReturn(
+                new InventoryItemResponse("i2", "loc-bergen", "Ytterklær", "Regnjakke", null, null));
+        when(inventoryItemService.get(USER, "nope")).thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND));
+
+        JsonNode response = result(post(rpc(24, "tools/call", """
+                {"name":"get_item_thumbnails","arguments":{"item_ids":["i1","i2","nope"]}}"""), VALID_KEY));
+
+        JsonNode photos = response.at("/result/structuredContent/photos");
+        assertThat(photos.size()).isEqualTo(1);
+        assertThat(photos.get("i1").asText()).isEqualTo("data:image/jpeg;base64,AAAA");
+    }
+
+    private static JsonNode toolNamed(JsonNode tools, String name) {
+        for (JsonNode tool : tools) {
+            if (tool.get("name").asText().equals(name)) {
+                return tool;
+            }
+        }
+        throw new AssertionError("No tool " + name);
     }
 
     @Test

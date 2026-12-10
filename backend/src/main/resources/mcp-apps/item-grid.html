@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="no">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WhereWear</title>
+<style>
+  :root {
+    --bg: #ffffff; --fg: #1f1f1f; --muted: #6b6b6b; --card: #f5f4f1; --border: #e4e2dc;
+    --chip: #ecebe6; --chip-active: #1f1f1f; --chip-active-fg: #ffffff;
+  }
+  :root[data-theme="dark"] {
+    --bg: #1f1f1e; --fg: #f2f1ed; --muted: #a3a29d; --card: #2a2a28; --border: #3a3a37;
+    --chip: #33332f; --chip-active: #f2f1ed; --chip-active-fg: #1f1f1e;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 14px; background: var(--bg); color: var(--fg);
+    font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+  h1 { font-size: 17px; margin: 0; }
+  .count { color: var(--muted); font-size: 13px; }
+  .chips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 6px; margin-bottom: 10px; scrollbar-width: none; }
+  .chip {
+    flex: none; border: 0; border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 13px;
+    background: var(--chip); color: var(--fg); cursor: pointer;
+  }
+  .chip[aria-pressed="true"] { background: var(--chip-active); color: var(--chip-active-fg); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px; }
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 12px; overflow: hidden;
+    cursor: pointer; text-align: left; padding: 0; font: inherit; color: inherit;
+  }
+  .thumb {
+    aspect-ratio: 1; display: grid; place-items: center; background: var(--border);
+    color: var(--muted); font-size: 28px; font-weight: 600;
+  }
+  .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .thumb.loading { animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .55; } }
+  .meta { padding: 7px 9px 9px; }
+  .name { font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .brand { color: var(--muted); font-size: 12px; min-height: 1.4em; }
+  .empty, .status { color: var(--muted); padding: 24px 0; text-align: center; }
+  .lightbox {
+    position: fixed; inset: 0; background: rgba(0,0,0,.82); display: none;
+    flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 18px; cursor: zoom-out;
+  }
+  .lightbox.open { display: flex; }
+  .lightbox img { max-width: 100%; max-height: 78vh; border-radius: 10px; }
+  .lightbox p { color: #fff; margin: 0; text-align: center; }
+</style>
+</head>
+<body>
+  <header>
+    <h1 id="title">WhereWear</h1>
+    <span class="count" id="count"></span>
+  </header>
+  <div class="chips" id="chips" role="toolbar" aria-label="Kategorier"></div>
+  <div class="grid" id="grid"></div>
+  <div class="status" id="status">Laster inventar …</div>
+  <div class="lightbox" id="lightbox" role="dialog" aria-modal="true">
+    <img id="lightbox-img" alt="">
+    <p id="lightbox-caption"></p>
+  </div>
+
+<script>
+(() => {
+  "use strict";
+
+  // ---- Minimal MCP Apps client over postMessage (spec 2026-01-26) ----
+  const PROTOCOL_VERSION = "2026-01-26";
+  const PHOTO_BATCH = 6;
+  let nextId = 1;
+  const pending = new Map();
+  const handlers = {};
+
+  window.addEventListener("message", (event) => {
+    const msg = event.data;
+    if (!msg || msg.jsonrpc !== "2.0") return;
+    if (msg.id !== undefined && pending.has(msg.id) && !msg.method) {
+      const { resolve, reject } = pending.get(msg.id);
+      pending.delete(msg.id);
+      msg.error ? reject(new Error(msg.error.message || "Request failed")) : resolve(msg.result);
+    } else if (msg.method) {
+      if (handlers[msg.method]) handlers[msg.method](msg.params || {});
+      // Host requests (e.g. ui/resource-teardown, ping) expect a reply.
+      if (msg.id !== undefined) window.parent.postMessage({ jsonrpc: "2.0", id: msg.id, result: {} }, "*");
+    }
+  });
+
+  function request(method, params) {
+    const id = nextId++;
+    return new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject });
+      window.parent.postMessage({ jsonrpc: "2.0", id, method, params }, "*");
+    });
+  }
+
+  function notify(method, params) {
+    window.parent.postMessage({ jsonrpc: "2.0", method, params }, "*");
+  }
+
+  // ---- State & rendering ----
+  const state = { location: "", items: [], categories: [], active: null, photos: {} };
+  const $ = (id) => document.getElementById(id);
+
+  function applyTheme(context) {
+    if (context && context.theme) document.documentElement.dataset.theme = context.theme;
+  }
+
+  function render() {
+    const visible = state.active ? state.items.filter((i) => i.category === state.active) : state.items;
+    $("title").textContent = state.location ? "Inventar i " + state.location : "WhereWear";
+    $("count").textContent = visible.length + " ting";
+
+    const chips = $("chips");
+    chips.replaceChildren();
+    [null, ...state.categories].forEach((category) => {
+      const chip = document.createElement("button");
+      chip.className = "chip";
+      chip.textContent = category || "Alle";
+      chip.setAttribute("aria-pressed", String(state.active === category));
+      chip.onclick = () => { state.active = category; render(); };
+      chips.appendChild(chip);
+    });
+
+    const grid = $("grid");
+    grid.replaceChildren();
+    visible.forEach((item) => grid.appendChild(card(item)));
+    $("status").textContent = visible.length ? "" : "Ingenting her ennå.";
+  }
+
+  function card(item) {
+    const button = document.createElement("button");
+    button.className = "card";
+    const thumb = document.createElement("div");
+    thumb.className = "thumb";
+    const photo = state.photos[item.id];
+    if (photo) {
+      const img = document.createElement("img");
+      img.src = photo;
+      img.alt = item.name;
+      img.loading = "lazy";
+      thumb.appendChild(img);
+    } else {
+      thumb.textContent = (item.name || "?").charAt(0).toUpperCase();
+      if (item.hasPhoto) thumb.classList.add("loading");
+    }
+    const meta = document.createElement("div");
+    meta.className = "meta";
+    const name = document.createElement("div");
+    name.className = "name";
+    name.textContent = item.name;
+    const brand = document.createElement("div");
+    brand.className = "brand";
+    brand.textContent = item.brand || "";
+    meta.append(name, brand);
+    button.append(thumb, meta);
+    button.onclick = () => openLightbox(item);
+    return button;
+  }
+
+  function openLightbox(item) {
+    const photo = state.photos[item.id];
+    if (!photo) return;
+    $("lightbox-img").src = photo;
+    $("lightbox-img").alt = item.name;
+    $("lightbox-caption").textContent = [item.name, item.brand, item.category].filter(Boolean).join(" · ");
+    $("lightbox").classList.add("open");
+  }
+  $("lightbox").onclick = () => $("lightbox").classList.remove("open");
+
+  // Photos are fetched by the view through an app-only tool, in small batches,
+  // so they never pass through the model's context.
+  async function loadPhotos() {
+    const ids = state.items.filter((i) => i.hasPhoto).map((i) => i.id);
+    for (let start = 0; start < ids.length; start += PHOTO_BATCH) {
+      try {
+        const result = await request("tools/call", {
+          name: "get_item_thumbnails",
+          arguments: { item_ids: ids.slice(start, start + PHOTO_BATCH) },
+        });
+        Object.assign(state.photos, (result && result.structuredContent && result.structuredContent.photos) || {});
+        render();
+      } catch (e) {
+        // Leave placeholders; one failed batch shouldn't break the grid.
+      }
+    }
+    document.querySelectorAll(".thumb.loading").forEach((t) => t.classList.remove("loading"));
+  }
+
+  handlers["ui/notifications/tool-result"] = (result) => {
+    const data = result.structuredContent;
+    if (!data || result.isError) {
+      $("status").textContent = "Fant ikke inventaret.";
+      return;
+    }
+    state.location = data.location;
+    state.items = data.items || [];
+    state.categories = [...new Set(state.items.map((i) => i.category))].sort((a, b) => a.localeCompare(b, "no"));
+    state.active = null;
+    render();
+    loadPhotos();
+  };
+  handlers["ui/notifications/host-context-changed"] = applyTheme;
+  handlers["ui/resource-teardown"] = () => {};
+
+  new ResizeObserver(() => {
+    // Body content height, not documentElement: the latter never drops below
+    // the iframe's current height, so the frame could grow but never shrink.
+    const rect = document.body.getBoundingClientRect();
+    notify("ui/notifications/size-changed", { width: Math.ceil(rect.width), height: Math.ceil(rect.height) });
+  }).observe(document.body);
+
+  request("ui/initialize", {
+    appInfo: { name: "wherewear-item-grid", version: "1.0.0" },
+    appCapabilities: { availableDisplayModes: ["inline"] },
+    protocolVersion: PROTOCOL_VERSION,
+  }).then((result) => {
+    applyTheme(result && result.hostContext);
+    notify("ui/notifications/initialized", {});
+  }).catch(() => {
+    $("status").textContent = "Klarte ikke å koble til Claude.";
+  });
+})();
+</script>
+</body>
+</html>
