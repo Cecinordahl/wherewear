@@ -1,5 +1,7 @@
 package com.wherewear.backend.receiptimport;
 
+import com.wherewear.backend.gemini.GeminiClient;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.wherewear.backend.catalog.CategoryCatalog;

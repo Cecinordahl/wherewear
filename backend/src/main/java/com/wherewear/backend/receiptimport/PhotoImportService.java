@@ -1,5 +1,7 @@
 package com.wherewear.backend.receiptimport;
 
+import com.wherewear.backend.gemini.GeminiClient;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.wherewear.backend.catalog.CategoryCatalog;
@@ -17,7 +19,7 @@ import static org.springframework.http.HttpStatus.BAD_REQUEST;
 /**
  * Identifies the single clothing/gear item in a photo (via Gemini) - the
  * photo counterpart to ReceiptImportService. Lives in this package to share
- * the package-private GeminiClient.
+ * GeminiClient.
  */
 @Service
 public class PhotoImportService {

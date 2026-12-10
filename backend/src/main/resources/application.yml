@@ -26,6 +26,10 @@ wherewear:
     # override via env var if the alias itself is ever removed. See README
     # "Receipt import" section.
     model: ${GEMINI_MODEL:gemini-flash-latest}
+    # Semantic search (Claude connector's search_items). Changing either value
+    # just makes stored vectors stale - they're re-embedded on the next search.
+    embedding-model: ${GEMINI_EMBEDDING_MODEL:gemini-embedding-001}
+    embedding-dimensions: ${GEMINI_EMBEDDING_DIMENSIONS:768}
   mcp:
     # Claude connector API keys: comma-separated "sha256hex:firebaseUid" pairs.
     # Only hashes live here, never raw keys. Empty = /mcp rejects everything.

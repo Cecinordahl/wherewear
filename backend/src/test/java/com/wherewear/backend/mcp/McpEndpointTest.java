@@ -4,8 +4,10 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.wherewear.backend.dto.InventoryItemDtos.InventoryItemResponse;
 import com.wherewear.backend.dto.LocationDtos.LocationResponse;
+import com.wherewear.backend.model.InventoryItem;
 import com.wherewear.backend.model.LocationType;
 import com.wherewear.backend.security.McpAuthFilter;
+import com.wherewear.backend.semanticsearch.SemanticSearchService;
 import com.wherewear.backend.service.CategoryService;
 import com.wherewear.backend.service.InventoryItemService;
 import com.wherewear.backend.service.LocationService;
@@ -46,6 +48,7 @@ class McpEndpointTest {
     private final LocationService locationService = mock(LocationService.class);
     private final InventoryItemService inventoryItemService = mock(InventoryItemService.class);
     private final CategoryService categoryService = mock(CategoryService.class);
+    private final SemanticSearchService semanticSearchService = mock(SemanticSearchService.class);
 
     private HttpServletStatelessServerTransport transport;
     private McpStatelessSyncServer server;
@@ -57,7 +60,7 @@ class McpEndpointTest {
         transport = config.mcpTransport();
         McpToolSupport support = new McpToolSupport(objectMapper);
         server = config.mcpServer(transport,
-                new WardrobeMcpTools(locationService, inventoryItemService, categoryService, support),
+                new WardrobeMcpTools(locationService, inventoryItemService, categoryService, semanticSearchService, support),
                 new WardrobeEditMcpTools(locationService, inventoryItemService, categoryService, support),
                 new ItemGridApp(locationService, inventoryItemService, support));
         authFilter = new McpAuthFilter(request ->
@@ -96,7 +99,7 @@ class McpEndpointTest {
         List<String> toolNames = new ArrayList<>();
         tools.at("/result/tools").forEach(tool -> toolNames.add(tool.get("name").asText()));
         assertThat(toolNames)
-                .containsExactlyInAnyOrder("list_locations", "list_items", "get_item_photos",
+                .containsExactlyInAnyOrder("list_locations", "list_items", "get_item_photos", "search_items",
                         "show_items", "get_item_thumbnails",
                         "add_item", "update_item", "move_item", "delete_item");
     }
@@ -172,6 +175,40 @@ class McpEndpointTest {
         JsonNode photos = response.at("/result/structuredContent/photos");
         assertThat(photos.size()).isEqualTo(1);
         assertThat(photos.get("i1").asText()).isEqualTo("data:image/jpeg;base64,AAAA");
+    }
+
+    @Test
+    void searchItemsPassesLocationFilterAndRoundsScores() throws Exception {
+        InventoryItem sweater = new InventoryItem();
+        sweater.setId("i9");
+        sweater.setName("Strikkegenser");
+        sweater.setBrand("Selected");
+        sweater.setCategory("Hverdagsklær");
+        sweater.setPhotoDataUrl("data:image/jpeg;base64,AAAA");
+        when(semanticSearchService.search(USER, "noe varmt", "loc-bergen", 5)).thenReturn(List.of(
+                new SemanticSearchService.SemanticHit(sweater, "Bergen", 0.812345)));
+
+        JsonNode response = result(post(rpc(30, "tools/call", """
+                {"name":"search_items","arguments":{"query":"noe varmt","location":"bergen","limit":5}}"""), VALID_KEY));
+
+        JsonNode payload = objectMapper.readTree(response.at("/result/content/0/text").asText());
+        assertThat(payload.at("/hits/0/name").asText()).isEqualTo("Strikkegenser");
+        assertThat(payload.at("/hits/0/location").asText()).isEqualTo("Bergen");
+        assertThat(payload.at("/hits/0/score").asDouble()).isEqualTo(0.812);
+        assertThat(payload.at("/hits/0/hasPhoto").asBoolean()).isTrue();
+        assertThat(response.toString()).doesNotContain("base64");
+    }
+
+    @Test
+    void searchItemsReportsMissingGeminiKeyAsToolError() throws Exception {
+        when(semanticSearchService.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt())).thenThrow(
+                new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "AI features aren't configured yet"));
+
+        JsonNode response = result(post(rpc(31, "tools/call", """
+                {"name":"search_items","arguments":{"query":"regntøy"}}"""), VALID_KEY));
+
+        assertThat(response.at("/result/isError").asBoolean()).isTrue();
+        assertThat(response.at("/result/content/0/text").asText()).contains("aren't configured");
     }
 
     private static JsonNode toolNamed(JsonNode tools, String name) {

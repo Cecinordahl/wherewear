@@ -2,6 +2,7 @@ package com.wherewear.backend.mcp;
 
 import com.wherewear.backend.dto.InventoryItemDtos.InventoryItemResponse;
 import com.wherewear.backend.dto.LocationDtos.LocationResponse;
+import com.wherewear.backend.semanticsearch.SemanticSearchService;
 import com.wherewear.backend.service.CategoryService;
 import com.wherewear.backend.service.InventoryItemService;
 import com.wherewear.backend.service.LocationService;
@@ -48,6 +49,7 @@ public class WardrobeMcpTools {
     static final String LIST_LOCATIONS = "list_locations";
     static final String LIST_ITEMS = "list_items";
     static final String GET_ITEM_PHOTOS = "get_item_photos";
+    static final String SEARCH_ITEMS = "search_items";
     static final int MAX_PHOTOS_PER_CALL = 6;
 
     private static final ToolAnnotations READ_ONLY = ToolAnnotations.builder()
@@ -60,13 +62,16 @@ public class WardrobeMcpTools {
     private final LocationService locationService;
     private final InventoryItemService inventoryItemService;
     private final CategoryService categoryService;
+    private final SemanticSearchService semanticSearchService;
     private final McpToolSupport support;
 
     public WardrobeMcpTools(LocationService locationService, InventoryItemService inventoryItemService,
-                            CategoryService categoryService, McpToolSupport support) {
+                            CategoryService categoryService, SemanticSearchService semanticSearchService,
+                            McpToolSupport support) {
         this.locationService = locationService;
         this.inventoryItemService = inventoryItemService;
         this.categoryService = categoryService;
+        this.semanticSearchService = semanticSearchService;
         this.support = support;
     }
 
@@ -74,7 +79,9 @@ public class WardrobeMcpTools {
         return List.of(
                 new SyncToolSpecification(listLocationsTool(), this::listLocations),
                 new SyncToolSpecification(listItemsTool(), this::listItems),
-                new SyncToolSpecification(getItemPhotosTool(), this::getItemPhotos)
+                new SyncToolSpecification(getItemPhotosTool(), this::getItemPhotos),
+                new SyncToolSpecification(searchItemsTool(),
+                        (ctx, req) -> McpToolSupport.handlingServiceErrors(() -> searchItems(ctx, req)))
         );
     }
 
@@ -122,6 +129,25 @@ public class WardrobeMcpTools {
                                 "maxItems", MAX_PHOTOS_PER_CALL,
                                 "description", "Item ids from list_items. Never show them to the user.")),
                         List.of("item_ids")))
+                .annotations(READ_ONLY)
+                .build();
+    }
+
+    private static Tool searchItemsTool() {
+        return Tool.builder()
+                .name(SEARCH_ITEMS)
+                .title("Search items by meaning")
+                .description("Semantic search across all the user's items (or one location): finds items by what "
+                        + "they are, not exact names - e.g. \"noe varmt og pent\", \"regntøy\", \"ting til trening "
+                        + "på hytta\". Norwegian or English. Returns the best matches with a similarity score "
+                        + "(0-1, higher is closer; below ~0.5 is usually unrelated). Use list_items instead when the "
+                        + "user wants everything at a place.")
+                .inputSchema(objectSchema(Map.of(
+                        "query", stringProperty("What to look for, in natural language."),
+                        "location", stringProperty("Optional: only search this location (name from list_locations)."),
+                        "limit", Map.of("type", "integer", "minimum", 1, "maximum", SemanticSearchService.MAX_LIMIT,
+                                "description", "Max results, default 10.")),
+                        List.of("query")))
                 .annotations(READ_ONLY)
                 .build();
     }
@@ -189,6 +215,34 @@ public class WardrobeMcpTools {
         return CallToolResult.builder().content(content).isError(false).build();
     }
 
+    CallToolResult searchItems(McpTransportContext context, CallToolRequest request) {
+        String userId = McpUserContext.requireUserId(context);
+        Optional<String> query = stringArgument(request, "query");
+        if (query.isEmpty()) {
+            return error("Missing required argument 'query'.");
+        }
+
+        String locationId = null;
+        Optional<String> locationName = stringArgument(request, "location");
+        if (locationName.isPresent()) {
+            List<LocationResponse> locations = locationService.listForUser(userId);
+            Optional<LocationResponse> location = findLocation(locations, locationName.get());
+            if (location.isEmpty()) {
+                return unknownLocation(locationName.get(), locations);
+            }
+            locationId = location.get().id();
+        }
+
+        int limit = request.arguments().get("limit") instanceof Number n ? n.intValue() : 10;
+        List<SearchHit> hits = semanticSearchService.search(userId, query.get(), locationId, limit).stream()
+                .map(hit -> new SearchHit(hit.item().getId(), hit.item().getName(), hit.item().getBrand(),
+                        hit.item().getCategory(), hit.locationName(),
+                        Math.round(hit.score() * 1000) / 1000.0, hit.item().getPhotoDataUrl() != null
+                                && hit.item().getPhotoDataUrl().startsWith(JPEG_DATA_URL_PREFIX)))
+                .toList();
+        return support.success(new SearchResult(query.get(), hits));
+    }
+
     /** One missing or foreign id shouldn't fail the whole batch - report it per item instead. */
     private Optional<InventoryItemResponse> findOwnedItem(String userId, String itemId) {
         try {
@@ -207,6 +261,13 @@ public class WardrobeMcpTools {
 
     private static WardrobeItem toWardrobeItem(InventoryItemResponse item) {
         return new WardrobeItem(item.id(), item.name(), item.brand(), hasJpegPhoto(item));
+    }
+
+    record SearchHit(String id, String name, String brand, String category, String location, double score,
+                     boolean hasPhoto) {
+    }
+
+    record SearchResult(String query, List<SearchHit> hits) {
     }
 
     record LocationSummary(String name, String type, String icon) {
