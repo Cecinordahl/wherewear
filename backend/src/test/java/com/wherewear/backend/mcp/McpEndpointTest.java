@@ -1,0 +1,158 @@
+package com.wherewear.backend.mcp;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.wherewear.backend.dto.InventoryItemDtos.InventoryItemResponse;
+import com.wherewear.backend.dto.LocationDtos.LocationResponse;
+import com.wherewear.backend.model.LocationType;
+import com.wherewear.backend.security.McpAuthFilter;
+import com.wherewear.backend.service.InventoryItemService;
+import com.wherewear.backend.service.LocationService;
+import io.modelcontextprotocol.server.McpStatelessSyncServer;
+import io.modelcontextprotocol.server.transport.HttpServletStatelessServerTransport;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.MockFilterChain;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
+
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Optional;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.mockito.ArgumentMatchers.any;
+
+/**
+ * Drives the real MCP stack (auth filter -> stateless transport -> server ->
+ * tools) with JSON-RPC over mock HTTP, services mocked. Proves the user id
+ * survives the hop onto the SDK's scheduler threads.
+ */
+class McpEndpointTest {
+
+    private static final String VALID_KEY = "valid-key";
+    private static final String USER = "uid-1";
+
+    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final LocationService locationService = mock(LocationService.class);
+    private final InventoryItemService inventoryItemService = mock(InventoryItemService.class);
+
+    private HttpServletStatelessServerTransport transport;
+    private McpStatelessSyncServer server;
+    private McpAuthFilter authFilter;
+
+    @BeforeEach
+    void setUp() {
+        McpServerConfig config = new McpServerConfig();
+        transport = config.mcpTransport();
+        server = config.mcpServer(transport, new WardrobeMcpTools(locationService, inventoryItemService, objectMapper));
+        authFilter = new McpAuthFilter(request ->
+                ("Bearer " + VALID_KEY).equals(request.getHeader("Authorization")) ? Optional.of(USER) : Optional.empty());
+
+        when(locationService.listForUser(USER)).thenReturn(List.of(
+                new LocationResponse("loc-bergen", "Bergen", LocationType.CABIN, "🏔️"),
+                new LocationResponse("loc-spania", "Spania", LocationType.FLIGHT, null)));
+        when(inventoryItemService.listForLocation(USER, "loc-bergen")).thenReturn(List.of(
+                new InventoryItemResponse("i1", "loc-bergen", "Sko", "Joggesko", "Nike", "data:image/jpeg;base64,AAAA"),
+                new InventoryItemResponse("i2", "loc-bergen", "Ytterklær", "Regnjakke", null, null),
+                new InventoryItemResponse("i3", "loc-bergen", "Sko", "Gummistøvler", null, null)));
+    }
+
+    @AfterEach
+    void tearDown() {
+        server.close();
+    }
+
+    @Test
+    void rejectsCallWithoutKey() throws Exception {
+        MockHttpServletResponse response = post(rpc(1, "tools/list", "{}"), null);
+
+        assertThat(response.getStatus()).isEqualTo(401);
+        verify(locationService, never()).listForUser(any());
+    }
+
+    @Test
+    void initializeAndListTools() throws Exception {
+        JsonNode init = result(post(rpc(1, "initialize", """
+                {"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}"""),
+                VALID_KEY));
+        assertThat(init.at("/result/serverInfo/name").asText()).isEqualTo("wherewear");
+
+        JsonNode tools = result(post(rpc(2, "tools/list", "{}"), VALID_KEY));
+        assertThat(tools.at("/result/tools").findValuesAsText("name"))
+                .containsExactlyInAnyOrder("list_locations", "list_items");
+    }
+
+    @Test
+    void listItemsReturnsGroupedItemsWithoutPhotos() throws Exception {
+        JsonNode response = result(post(rpc(3, "tools/call", """
+                {"name":"list_items","arguments":{"location":"bergen"}}"""), VALID_KEY));
+
+        assertThat(response.at("/result/isError").asBoolean()).isFalse();
+        String text = response.at("/result/content/0/text").asText();
+        JsonNode payload = objectMapper.readTree(text);
+        assertThat(payload.get("location").asText()).isEqualTo("Bergen");
+        assertThat(payload.get("itemCount").asInt()).isEqualTo(3);
+        assertThat(payload.at("/itemsByCategory/Sko").findValuesAsText("name"))
+                .containsExactly("Joggesko", "Gummistøvler");
+        assertThat(text).doesNotContain("base64").doesNotContain("photo");
+    }
+
+    @Test
+    void listItemsFiltersByCategory() throws Exception {
+        JsonNode response = result(post(rpc(4, "tools/call", """
+                {"name":"list_items","arguments":{"location":"Bergen","category":"ytterklær"}}"""), VALID_KEY));
+
+        JsonNode payload = objectMapper.readTree(response.at("/result/content/0/text").asText());
+        assertThat(payload.get("itemCount").asInt()).isEqualTo(1);
+        assertThat(payload.at("/itemsByCategory/Ytterklær/0/name").asText()).isEqualTo("Regnjakke");
+    }
+
+    @Test
+    void unknownLocationIsToolErrorListingKnownLocations() throws Exception {
+        JsonNode response = result(post(rpc(5, "tools/call", """
+                {"name":"list_items","arguments":{"location":"Oslo"}}"""), VALID_KEY));
+
+        assertThat(response.at("/result/isError").asBoolean()).isTrue();
+        assertThat(response.at("/result/content/0/text").asText()).contains("Bergen, Spania");
+    }
+
+    @Test
+    void listLocations() throws Exception {
+        JsonNode response = result(post(rpc(6, "tools/call", """
+                {"name":"list_locations","arguments":{}}"""), VALID_KEY));
+
+        JsonNode payload = objectMapper.readTree(response.at("/result/content/0/text").asText());
+        assertThat(payload.findValuesAsText("name")).containsExactly("Bergen", "Spania");
+    }
+
+    private static String rpc(int id, String method, String params) {
+        return """
+                {"jsonrpc":"2.0","id":%d,"method":"%s","params":%s}""".formatted(id, method, params);
+    }
+
+    private MockHttpServletResponse post(String body, String key) throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", McpUserContext.ENDPOINT);
+        request.setContentType("application/json");
+        request.addHeader("Accept", "application/json, text/event-stream");
+        if (key != null) {
+            request.addHeader("Authorization", "Bearer " + key);
+        }
+        request.setContent(body.getBytes(StandardCharsets.UTF_8));
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        new MockFilterChain(transport, authFilter).doFilter(request, response);
+        return response;
+    }
+
+    private JsonNode result(MockHttpServletResponse response) throws Exception {
+        assertThat(response.getStatus()).isEqualTo(200);
+        JsonNode json = objectMapper.readTree(response.getContentAsString(StandardCharsets.UTF_8));
+        assertThat(json.has("error")).as("JSON-RPC error: %s", json).isFalse();
+        return json;
+    }
+}

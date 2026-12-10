@@ -21,6 +21,7 @@
     <java.version>21</java.version>
     <firebase-admin.version>9.3.0</firebase-admin.version>
     <twelvemonkeys.version>3.10.1</twelvemonkeys.version>
+    <mcp-sdk.version>2.2.0</mcp-sdk.version>
   </properties>
 
   <dependencies>
@@ -46,6 +47,20 @@
       <groupId>com.twelvemonkeys.imageio</groupId>
       <artifactId>imageio-webp</artifactId>
       <version>${twelvemonkeys.version}</version>
+    </dependency>
+
+    <!-- MCP server (custom Claude connector) on plain servlets - no Spring AI,
+         so no Spring Boot upgrade needed. jackson2 matches Boot 3.3's Jackson.
+         See README "Claude connector (MCP)" section. -->
+    <dependency>
+      <groupId>io.modelcontextprotocol.sdk</groupId>
+      <artifactId>mcp-core</artifactId>
+      <version>${mcp-sdk.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>io.modelcontextprotocol.sdk</groupId>
+      <artifactId>mcp-json-jackson2</artifactId>
+      <version>${mcp-sdk.version}</version>
     </dependency>
 
     <dependency>
