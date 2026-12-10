@@ -1,4 +1,4 @@
-package com.wherewear.backend.receiptimport;
+package com.wherewear.backend.gemini;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -13,22 +13,19 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
-import java.util.Base64;
 
 import static org.springframework.http.HttpStatus.BAD_GATEWAY;
 import static org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE;
 
 /**
- * Thin client for Gemini's generateContent API (vision + text), used to
- * read a receipt photo and extract line items. Gemini's free tier (Google
- * AI Studio) is the reason this is Gemini and not Claude/GPT-4V - keeps the
- * receipt-import feature free, matching the rest of the app's free-tier
- * integrations. See README "Receipt import" section for setup and quota.
+ * Shared transport for Gemini API calls: auth header, timeouts, and retry on
+ * the free tier's routine 503 (overloaded) / 429 (rate limited) responses.
  */
 @Component
-class GeminiClient {
+class GeminiHttp {
 
     private static final String BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models/";
+    private static final int MAX_ATTEMPTS = 3;
 
     private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
@@ -38,32 +35,23 @@ class GeminiClient {
     @Value("${wherewear.gemini.api-key}")
     private String apiKey;
 
-    @Value("${wherewear.gemini.model}")
-    private String model;
+    ObjectNode newBody() {
+        return objectMapper.createObjectNode();
+    }
 
     /**
-     * Sends one prompt + image, asking for JSON-only output (Gemini's
-     * structured-output mode), and returns the model's raw text response.
+     * POSTs {@code body} to {@code models/<model>:<method>} and returns the
+     * parsed response, retrying transient failures with backoff.
      */
-    String generateJson(String prompt, byte[] imageBytes, String mimeType) {
+    JsonNode post(String model, String method, ObjectNode body, Duration timeout) {
         if (apiKey == null || apiKey.isBlank()) {
             throw new ResponseStatusException(SERVICE_UNAVAILABLE,
-                    "AI import isn't configured yet (missing GEMINI_API_KEY). See README.");
+                    "AI features aren't configured yet (missing GEMINI_API_KEY). See README.");
         }
 
-        ObjectNode root = objectMapper.createObjectNode();
-        ObjectNode content = root.putArray("contents").addObject();
-        var parts = content.putArray("parts");
-        parts.addObject().put("text", prompt);
-        parts.addObject().putObject("inline_data")
-                .put("mime_type", mimeType)
-                .put("data", Base64.getEncoder().encodeToString(imageBytes));
-        root.putObject("generationConfig").put("responseMimeType", "application/json");
-
-        String url = BASE_URL + model + ":generateContent";
         String requestBody;
         try {
-            requestBody = objectMapper.writeValueAsString(root);
+            requestBody = objectMapper.writeValueAsString(body);
         } catch (IOException e) {
             throw new ResponseStatusException(BAD_GATEWAY, "Failed to reach Gemini", e);
         }
@@ -71,26 +59,21 @@ class GeminiClient {
         // ACCESS_TOKEN_TYPE_UNSUPPORTED when passed as a ?key= query param -
         // the x-goog-api-key header works for both old (AIza...) and new key formats.
         HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create(url))
-                .timeout(Duration.ofSeconds(45))
+                .uri(URI.create(BASE_URL + model + ":" + method))
+                .timeout(timeout)
                 .header("Content-Type", "application/json")
                 .header("x-goog-api-key", apiKey)
                 .POST(HttpRequest.BodyPublishers.ofString(requestBody))
                 .build();
 
-        // Gemini's free tier routinely returns 503 ("model overloaded") /
-        // 429 (rate limited) under load - both transient, so retry a couple
-        // times with backoff before giving up.
-        int maxAttempts = 3;
-        for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+        for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
             try {
                 HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
                 if (response.statusCode() == 200) {
-                    JsonNode responseRoot = objectMapper.readTree(response.body());
-                    return responseRoot.path("candidates").path(0).path("content").path("parts").path(0).path("text").asText();
+                    return objectMapper.readTree(response.body());
                 }
                 boolean transientError = response.statusCode() == 503 || response.statusCode() == 429;
-                if (!transientError || attempt == maxAttempts) {
+                if (!transientError || attempt == MAX_ATTEMPTS) {
                     throw new ResponseStatusException(BAD_GATEWAY,
                             "Gemini request failed: " + response.statusCode() + " - " + extractErrorMessage(response.body()));
                 }
@@ -99,7 +82,7 @@ class GeminiClient {
                     Thread.currentThread().interrupt();
                     throw new ResponseStatusException(BAD_GATEWAY, "Failed to reach Gemini", e);
                 }
-                if (attempt == maxAttempts) {
+                if (attempt == MAX_ATTEMPTS) {
                     throw new ResponseStatusException(BAD_GATEWAY, "Failed to reach Gemini", e);
                 }
             }
