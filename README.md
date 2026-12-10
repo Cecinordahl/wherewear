@@ -215,9 +215,10 @@ Exposes your inventory to Claude as a custom connector, so Claude can make a pac
 
 - Endpoint: `POST /mcp` - MCP Streamable HTTP, **stateless** (no sessions, survives redeploys).
 - Read tools: `list_locations`, `list_items(location, category?)`. Items come back grouped by category with their ids, a `hasPhoto` flag and the location's valid categories - **without photos**, which would flood Claude's context.
+- `show_items(location)` - **MCP App**: Claude renders an interactive photo grid of the location's items (category chips, tap to enlarge) right in the chat. The tool result carries the item list without photos; the grid then loads photos itself through the app-only `get_item_thumbnails` tool (`_meta.ui.visibility: ["app"]`, hidden from the model), so photos never enter the model's context. View: `resources/mcp-apps/item-grid.html` (vanilla JS, no external resources, MCP Apps spec 2026-01-26). Hosts without MCP Apps support get a text summary.
 - `get_item_photos(item_ids)`: up to 6 photos per call as MCP image content, each labelled with the item, so Claude can actually see items (outfit suggestions, telling similar items apart).
 - Edit tools: `add_item`, `update_item` (partial - only sent fields change), `move_item`, `delete_item` (marked destructive, so Claude confirms first). Categories must already exist for the location's type - the tools reject unknown ones instead of creating categories from model output. Add new categories in the app.
-- Code: `mcp/` (server wiring, `WardrobeMcpTools` for reads, `WardrobeEditMcpTools` for edits) and `security/McpAuthFilter` + `McpCredentialResolver`.
+- Code: `mcp/` (server wiring, `WardrobeMcpTools` for reads, `WardrobeEditMcpTools` for edits, `ItemGridApp` for the photo grid) and `security/McpAuthFilter` + `McpCredentialResolver`.
 
 **Auth - personal API key ("option A").** Claude can't get a Firebase ID token, so `/mcp` has its own guard. Only a SHA-256 **hash** of the key is configured - the key itself lives only in Claude's connector URL.
 
@@ -245,7 +246,7 @@ curl -s -X POST "https://<your-backend-domain>/mcp" \
   -H "Accept: application/json, text/event-stream" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
 ```
-Expect a JSON list with all seven tools. A `401` means the hash/uid env var is missing or wrong.
+Expect a JSON list with the tools (`get_item_thumbnails` is listed too; Claude hides it from the model). A `401` means the hash/uid env var is missing or wrong.
 
 ---
 

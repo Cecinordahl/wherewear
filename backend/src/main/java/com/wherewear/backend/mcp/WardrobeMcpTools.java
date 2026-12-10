@@ -25,9 +25,12 @@ import java.util.TreeMap;
 import java.util.stream.Collectors;
 
 import static com.wherewear.backend.mcp.McpToolSupport.error;
+import static com.wherewear.backend.mcp.McpToolSupport.JPEG_DATA_URL_PREFIX;
 import static com.wherewear.backend.mcp.McpToolSupport.findLocation;
+import static com.wherewear.backend.mcp.McpToolSupport.hasJpegPhoto;
 import static com.wherewear.backend.mcp.McpToolSupport.objectSchema;
 import static com.wherewear.backend.mcp.McpToolSupport.stringArgument;
+import static com.wherewear.backend.mcp.McpToolSupport.stringListArgument;
 import static com.wherewear.backend.mcp.McpToolSupport.stringProperty;
 import static com.wherewear.backend.mcp.McpToolSupport.unknownLocation;
 
@@ -46,8 +49,6 @@ public class WardrobeMcpTools {
     static final String LIST_ITEMS = "list_items";
     static final String GET_ITEM_PHOTOS = "get_item_photos";
     static final int MAX_PHOTOS_PER_CALL = 6;
-
-    private static final String JPEG_DATA_URL_PREFIX = "data:image/jpeg;base64,";
 
     private static final ToolAnnotations READ_ONLY = ToolAnnotations.builder()
             .readOnlyHint(true)
@@ -197,21 +198,7 @@ public class WardrobeMcpTools {
         }
     }
 
-    private static List<String> stringListArgument(CallToolRequest request, String name) {
-        if (request.arguments() == null || !(request.arguments().get(name) instanceof List<?> values)) {
-            return List.of();
-        }
-        return values.stream()
-                .filter(String.class::isInstance)
-                .map(String.class::cast)
-                .filter(value -> !value.isBlank())
-                .distinct()
-                .toList();
-    }
 
-    private static boolean hasJpegPhoto(InventoryItemResponse item) {
-        return item.photoDataUrl() != null && item.photoDataUrl().startsWith(JPEG_DATA_URL_PREFIX);
-    }
 
     private static String describe(InventoryItemResponse item) {
         String brand = item.brand() == null ? "" : " (" + item.brand() + ")";
