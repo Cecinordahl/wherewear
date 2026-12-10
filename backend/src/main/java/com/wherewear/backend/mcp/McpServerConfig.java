@@ -3,6 +3,7 @@ package com.wherewear.backend.mcp;
 import io.modelcontextprotocol.common.McpTransportContext;
 import io.modelcontextprotocol.server.McpServer;
 import io.modelcontextprotocol.server.McpStatelessSyncServer;
+import io.modelcontextprotocol.server.McpStatelessServerFeatures.SyncToolSpecification;
 import io.modelcontextprotocol.server.transport.HttpServletStatelessServerTransport;
 import io.modelcontextprotocol.spec.McpSchema.ServerCapabilities;
 import jakarta.servlet.http.HttpServletRequest;
@@ -10,6 +11,8 @@ import org.springframework.boot.web.servlet.ServletRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -23,7 +26,7 @@ import java.util.Map;
 public class McpServerConfig {
 
     static final String SERVER_NAME = "wherewear";
-    static final String SERVER_VERSION = "0.1.0";
+    static final String SERVER_VERSION = "0.2.0";
 
     @Bean
     public HttpServletStatelessServerTransport mcpTransport() {
@@ -34,14 +37,18 @@ public class McpServerConfig {
     }
 
     @Bean(destroyMethod = "close")
-    public McpStatelessSyncServer mcpServer(HttpServletStatelessServerTransport mcpTransport, WardrobeMcpTools tools) {
+    public McpStatelessSyncServer mcpServer(HttpServletStatelessServerTransport mcpTransport,
+                                            WardrobeMcpTools readTools, WardrobeEditMcpTools editTools) {
+        List<SyncToolSpecification> tools = new ArrayList<>(readTools.toolSpecifications());
+        tools.addAll(editTools.toolSpecifications());
         return McpServer.sync(mcpTransport)
                 .serverInfo(SERVER_NAME, SERVER_VERSION)
                 .instructions("Wherewear tracks what clothes and gear the user keeps at each of their places. "
                         + "When making a packing list for a trip to one of those places, call list_locations, "
-                        + "then list_items for the destination, and leave out what is already there.")
+                        + "then list_items for the destination, and leave out what is already there. "
+                        + "The user can also ask you to add, update, move or delete items; confirm before deleting.")
                 .capabilities(ServerCapabilities.builder().tools(false).build())
-                .tools(tools.toolSpecifications())
+                .tools(tools)
                 .build();
     }
 
