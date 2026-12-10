@@ -14,9 +14,11 @@ import io.modelcontextprotocol.server.transport.HttpServletStatelessServerTransp
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -93,7 +95,7 @@ class McpEndpointTest {
         List<String> toolNames = new ArrayList<>();
         tools.at("/result/tools").forEach(tool -> toolNames.add(tool.get("name").asText()));
         assertThat(toolNames)
-                .containsExactlyInAnyOrder("list_locations", "list_items",
+                .containsExactlyInAnyOrder("list_locations", "list_items", "get_item_photos",
                         "add_item", "update_item", "move_item", "delete_item");
     }
 
@@ -111,6 +113,46 @@ class McpEndpointTest {
                 .containsExactly("Joggesko", "Gummistøvler");
         assertThat(text).doesNotContain("base64").doesNotContain("photo");
         assertThat(payload.at("/itemsByCategory/Sko/0/id").asText()).isEqualTo("i1");
+    }
+
+    @Test
+    void listItemsFlagsWhichItemsHavePhotos() throws Exception {
+        JsonNode response = result(post(rpc(7, "tools/call", """
+                {"name":"list_items","arguments":{"location":"Bergen"}}"""), VALID_KEY));
+
+        JsonNode payload = objectMapper.readTree(response.at("/result/content/0/text").asText());
+        assertThat(payload.at("/itemsByCategory/Sko/0/hasPhoto").asBoolean()).isTrue();
+        assertThat(payload.at("/itemsByCategory/Sko/1/hasPhoto").asBoolean()).isFalse();
+    }
+
+    @Test
+    void getItemPhotosReturnsImagesLabelledPerItem() throws Exception {
+        when(inventoryItemService.get(USER, "i1")).thenReturn(
+                new InventoryItemResponse("i1", "loc-bergen", "Sko", "Joggesko", "Nike", "data:image/jpeg;base64,AAAA"));
+        when(inventoryItemService.get(USER, "i2")).thenReturn(
+                new InventoryItemResponse("i2", "loc-bergen", "Ytterklær", "Regnjakke", null, null));
+        when(inventoryItemService.get(USER, "nope")).thenThrow(
+                new ResponseStatusException(HttpStatus.NOT_FOUND));
+
+        JsonNode response = result(post(rpc(8, "tools/call", """
+                {"name":"get_item_photos","arguments":{"item_ids":["i1","i2","nope"]}}"""), VALID_KEY));
+
+        JsonNode content = response.at("/result/content");
+        assertThat(response.at("/result/isError").asBoolean()).isFalse();
+        assertThat(content.get(0).get("text").asText()).isEqualTo("Joggesko (Nike) - Sko:");
+        assertThat(content.get(1).get("type").asText()).isEqualTo("image");
+        assertThat(content.get(1).get("mimeType").asText()).isEqualTo("image/jpeg");
+        assertThat(content.get(1).get("data").asText()).isEqualTo("AAAA");
+        assertThat(content.get(2).get("text").asText()).isEqualTo("Regnjakke - Ytterklær: no photo.");
+        assertThat(content.get(3).get("text").asText()).isEqualTo("Item nope: not found.");
+    }
+
+    @Test
+    void getItemPhotosRejectsTooManyIds() throws Exception {
+        JsonNode response = result(post(rpc(9, "tools/call", """
+                {"name":"get_item_photos","arguments":{"item_ids":["a","b","c","d","e","f","g"]}}"""), VALID_KEY));
+
+        assertThat(response.at("/result/isError").asBoolean()).isTrue();
     }
 
     @Test

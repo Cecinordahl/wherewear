@@ -214,7 +214,8 @@ Photos are identified **one at a time** to stay within Gemini's free-tier rate l
 Exposes your inventory to Claude as a custom connector, so Claude can make a packing list that skips what's already at the destination ("what do I have in Bergen?") and keep the inventory up to date ("add a rain jacket in Bergen").
 
 - Endpoint: `POST /mcp` - MCP Streamable HTTP, **stateless** (no sessions, survives redeploys).
-- Read tools: `list_locations`, `list_items(location, category?)`. Items come back grouped by category with their ids and the location's valid categories, **without photos** (base64 would flood Claude's context).
+- Read tools: `list_locations`, `list_items(location, category?)`. Items come back grouped by category with their ids, a `hasPhoto` flag and the location's valid categories - **without photos**, which would flood Claude's context.
+- `get_item_photos(item_ids)`: up to 6 photos per call as MCP image content, each labelled with the item, so Claude can actually see items (outfit suggestions, telling similar items apart).
 - Edit tools: `add_item`, `update_item` (partial - only sent fields change), `move_item`, `delete_item` (marked destructive, so Claude confirms first). Categories must already exist for the location's type - the tools reject unknown ones instead of creating categories from model output. Add new categories in the app.
 - Code: `mcp/` (server wiring, `WardrobeMcpTools` for reads, `WardrobeEditMcpTools` for edits) and `security/McpAuthFilter` + `McpCredentialResolver`.
 
@@ -244,7 +245,7 @@ curl -s -X POST "https://<your-backend-domain>/mcp" \
   -H "Accept: application/json, text/event-stream" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
 ```
-Expect a JSON list with all six tools. A `401` means the hash/uid env var is missing or wrong.
+Expect a JSON list with all seven tools. A `401` means the hash/uid env var is missing or wrong.
 
 ---
 
@@ -258,7 +259,7 @@ Expect a JSON list with all six tools. A `401` means the hash/uid env var is mis
 - **Data deletion**: there's currently no "delete my account and all my data" endpoint. Flag this as a **before-you-invite-others checklist item** — worth adding a `DELETE /api/me` that cascades through locations/items/templates/packingLists for that `userId`, since GDPR gives users a right to erasure once more than one person's data is involved.
 - **Data minimization**: the model stores what's needed (item names, categories, locations, and now optionally a product photo) — no location coordinates, no tracking.
 - **Third-party data flow (receipt/photo import)**: receipt and clothing photos are sent to Google's Gemini API for identification. Note that on Gemini's free tier Google may use submitted content to improve its products.
-- **Third-party data flow (Claude connector)**: when the MCP connector is enabled, item names, brands, categories and location names are sent to Anthropic whenever Claude calls the tools. Photos are never sent. Opt-in: nothing flows unless `WHEREWEAR_MCP_API_KEYS` is set and the connector is added in Claude.
+- **Third-party data flow (Claude connector)**: when the MCP connector is enabled, item names, brands, categories and location names are sent to Anthropic whenever Claude calls the tools. Photos are sent only when Claude calls `get_item_photos`, and only for the items it asks for. Opt-in: nothing flows unless `WHEREWEAR_MCP_API_KEYS` is set and the connector is added in Claude.
 - **Third-party data flow (product photo lookup)**: using the optional photo-search feature sends the photo to SerpAPI (and briefly, to the anonymous file host 0x0.st) — both outside Google's ecosystem. This is opt-in per item (only triggered when you tap 📷) and only relevant once this feature is in use; worth knowing if you ever write a privacy notice for other users.
 
 ---
