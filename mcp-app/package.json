@@ -1,0 +1,13 @@
+{
+  "name": "wherewear-mcp-app",
+  "private": true,
+  "description": "Builds the MCP App view (item grid) into a single self-contained HTML file served by the backend.",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/ext-apps": "1.7.5",
+    "esbuild": "0.25.0"
+  }
+}

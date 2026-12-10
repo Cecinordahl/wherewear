@@ -48,6 +48,9 @@ import static com.wherewear.backend.mcp.McpToolSupport.unknownLocation;
  *   batches. Hidden from the model via _meta.ui.visibility.
  *
  * Hosts without MCP Apps support just see show_items' text summary.
+ *
+ * The view (resources/mcp-apps/item-grid.html) is GENERATED from mcp-app/src
+ * by mcp-app/build.mjs, which bundles the official ext-apps SDK inline.
  */
 @Component
 public class ItemGridApp {
@@ -55,6 +58,8 @@ public class ItemGridApp {
     static final String RESOURCE_URI = "ui://wherewear/item-grid.html";
     static final String APP_MIME_TYPE = "text/html;profile=mcp-app";
     static final String EXTENSION_ID = "io.modelcontextprotocol/ui";
+    /** Deprecated flat key; the official SDK still emits it next to _meta.ui for older hosts. */
+    static final String LEGACY_RESOURCE_URI_KEY = "ui/resourceUri";
 
     static final String SHOW_ITEMS = "show_items";
     static final String GET_ITEM_THUMBNAILS = "get_item_thumbnails";
@@ -116,7 +121,9 @@ public class ItemGridApp {
                         "location", stringProperty("Location name as returned by list_locations (case-insensitive).")),
                         List.of("location")))
                 .annotations(READ_ONLY)
-                .meta(Map.of("ui", Map.of("resourceUri", RESOURCE_URI)))
+                .meta(Map.of(
+                        "ui", Map.of("resourceUri", RESOURCE_URI),
+                        LEGACY_RESOURCE_URI_KEY, RESOURCE_URI))
                 .build();
     }
 
@@ -130,7 +137,9 @@ public class ItemGridApp {
                                 "minItems", 1, "maxItems", MAX_THUMBNAILS_PER_CALL)),
                         List.of("item_ids")))
                 .annotations(READ_ONLY)
-                .meta(Map.of("ui", Map.of("resourceUri", RESOURCE_URI, "visibility", List.of("app"))))
+                .meta(Map.of(
+                        "ui", Map.of("resourceUri", RESOURCE_URI, "visibility", List.of("app")),
+                        LEGACY_RESOURCE_URI_KEY, RESOURCE_URI))
                 .build();
     }
 

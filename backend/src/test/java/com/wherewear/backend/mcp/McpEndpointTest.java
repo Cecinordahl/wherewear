@@ -130,6 +130,7 @@ class McpEndpointTest {
         JsonNode thumbnails = toolNamed(tools, "get_item_thumbnails");
         assertThat(showItems.at("/_meta/ui/resourceUri").asText()).isEqualTo("ui://wherewear/item-grid.html");
         assertThat(showItems.at("/_meta/ui/visibility").isMissingNode()).isTrue();
+        assertThat(showItems.at("/_meta/ui~1resourceUri").asText()).isEqualTo("ui://wherewear/item-grid.html");
         assertThat(thumbnails.at("/_meta/ui/visibility/0").asText()).isEqualTo("app");
         assertThat(thumbnails.at("/_meta/ui/visibility").size()).isEqualTo(1);
     }
