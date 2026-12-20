@@ -1,6 +1,7 @@
 package com.wherewear.backend.dto;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
@@ -15,9 +16,17 @@ public class PackingListDtos {
 
     private static final String ISO_DATE = "\\d{4}-\\d{2}-\\d{2}";
 
+    /**
+     * id, quantity, note and inventoryItemId are optional so older clients
+     * keep working; the web app round-trips them so saves don't drop them.
+     */
     public record PackingItemDto(
+            String id,
             @NotBlank String name,
-            boolean checked
+            boolean checked,
+            @Min(1) Integer quantity,
+            @Size(max = 500) String note,
+            String inventoryItemId
     ) {
     }
 

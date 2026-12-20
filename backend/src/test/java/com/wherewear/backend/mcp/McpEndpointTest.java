@@ -8,6 +8,7 @@ import com.wherewear.backend.model.InventoryItem;
 import com.wherewear.backend.model.LocationType;
 import com.wherewear.backend.security.McpAuthFilter;
 import com.wherewear.backend.semanticsearch.SemanticSearchService;
+import com.wherewear.backend.service.PackingListService;
 import com.wherewear.backend.service.CategoryService;
 import com.wherewear.backend.service.InventoryItemService;
 import com.wherewear.backend.service.LocationService;
@@ -49,6 +50,7 @@ class McpEndpointTest {
     private final InventoryItemService inventoryItemService = mock(InventoryItemService.class);
     private final CategoryService categoryService = mock(CategoryService.class);
     private final SemanticSearchService semanticSearchService = mock(SemanticSearchService.class);
+    private final PackingListService packingListService = mock(PackingListService.class);
 
     private HttpServletStatelessServerTransport transport;
     private McpStatelessSyncServer server;
@@ -62,6 +64,7 @@ class McpEndpointTest {
         server = config.mcpServer(transport,
                 new WardrobeMcpTools(locationService, inventoryItemService, categoryService, semanticSearchService, support),
                 new WardrobeEditMcpTools(locationService, inventoryItemService, categoryService, support),
+                new PackingMcpTools(locationService, inventoryItemService, packingListService, support),
                 new ItemGridApp(locationService, inventoryItemService, support));
         authFilter = new McpAuthFilter(request ->
                 ("Bearer " + VALID_KEY).equals(request.getHeader("Authorization")) ? Optional.of(USER) : Optional.empty());
@@ -101,7 +104,9 @@ class McpEndpointTest {
         assertThat(toolNames)
                 .containsExactlyInAnyOrder("list_locations", "list_items", "get_item_photos", "search_items",
                         "show_items", "get_item_thumbnails",
-                        "add_item", "update_item", "move_item", "delete_item");
+                        "add_item", "update_item", "move_item", "delete_item",
+                        "list_packing_lists", "create_packing_list", "add_packing_items", "get_packing_list",
+                        "update_packing_item", "remove_packing_items", "reset_packing_list", "delete_packing_list");
     }
 
     @Test

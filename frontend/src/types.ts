@@ -51,8 +51,14 @@ export interface CategoryTemplate {
 }
 
 export interface PackingItem {
+  // Assigned by the backend; missing only on items just added in the UI.
+  id?: string;
   name: string;
   checked: boolean;
+  quantity?: number | null;
+  note?: string | null;
+  // Link to an inventory item (e.g. set by an AI assistant via MCP).
+  inventoryItemId?: string | null;
 }
 
 export interface PackingCategory {
