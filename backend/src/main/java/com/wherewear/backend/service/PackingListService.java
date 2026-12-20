@@ -24,7 +24,7 @@ import static org.springframework.http.HttpStatus.NOT_FOUND;
 public class PackingListService {
 
     // The app's users are in Norway; a trip turns historic the day after its date there.
-    private static final ZoneId ZONE = ZoneId.of("Europe/Oslo");
+    public static final ZoneId ZONE = ZoneId.of("Europe/Oslo");
 
     private static final Comparator<PackingTrip> SOONEST_FIRST = Comparator
             .comparing(PackingTrip::getTripDate, Comparator.nullsLast(Comparator.naturalOrder()))
@@ -59,6 +59,7 @@ public class PackingListService {
         Location location = requireOwnedLocation(userId, locationId);
         LocalDate today = LocalDate.now(ZONE);
         List<PackingTrip> trips = packingTripRepository.findByLocationAndSeason(userId, location.getId(), season);
+        trips.forEach(this::ensureItemIds);
 
         List<PackingTrip> active = new ArrayList<>(trips.stream().filter(t -> !isPast(t, today)).toList());
         List<PackingTrip> past = new ArrayList<>(trips.stream().filter(t -> isPast(t, today)).toList());
@@ -107,6 +108,186 @@ public class PackingListService {
     public void deleteTrip(String userId, String tripId) {
         requireOwnedTrip(userId, tripId);
         packingTripRepository.deleteById(tripId);
+    }
+
+    // ---- Item-level operations (used by the MCP tools) ----
+
+    /** All of the user's trips, optionally filtered. Read-only: unlike listTrips, never creates a trip. */
+    public List<PackingTrip> findTrips(String userId, String locationId, Season season) {
+        LocalDate today = LocalDate.now(ZONE);
+        return packingTripRepository.findByUser(userId).stream()
+                .filter(t -> locationId == null || locationId.equals(t.getLocationId()))
+                .filter(t -> season == null || season == t.getSeason())
+                .sorted(Comparator.comparing((PackingTrip t) -> isPast(t, today)).thenComparing(SOONEST_FIRST))
+                .toList();
+    }
+
+    /** Creates an empty trip (no template/inventory prefill) - the caller fills it with addItems. */
+    public PackingTrip createEmptyTrip(String userId, String locationId, Season season, String tripDate, String note) {
+        Location location = requireOwnedLocation(userId, locationId);
+        PackingTrip trip = new PackingTrip();
+        trip.setUserId(userId);
+        trip.setLocationId(location.getId());
+        trip.setSeason(season);
+        trip.setTripDate(tripDate);
+        trip.setNote(note == null || note.isBlank() ? null : note.trim());
+        return packingTripRepository.save(trip);
+    }
+
+    /** The trip with every item carrying a stable id (assigned and saved on first read if missing). */
+    public PackingTrip getTrip(String userId, String tripId) {
+        PackingTrip trip = requireOwnedTrip(userId, tripId);
+        ensureItemIds(trip);
+        return trip;
+    }
+
+    public record NewItem(String category, String name, Integer quantity, String note, String inventoryItemId) {
+    }
+
+    public record AddItemsResult(PackingTrip trip, List<PackingItem> added, List<NewItem> skipped) {
+    }
+
+    /**
+     * Adds items in one save. Categories are matched case-insensitively and
+     * created when missing; an item whose name already exists in its category
+     * is skipped (reported back) rather than duplicated.
+     */
+    public AddItemsResult addItems(String userId, String tripId, List<NewItem> newItems) {
+        PackingTrip trip = getTrip(userId, tripId);
+        List<PackingCategory> categories = mutableCopy(trip.getCategories());
+        List<PackingItem> added = new ArrayList<>();
+        List<NewItem> skipped = new ArrayList<>();
+        for (NewItem newItem : newItems) {
+            PackingCategory category = categories.stream()
+                    .filter(c -> c.getCategory().trim().equalsIgnoreCase(newItem.category().trim()))
+                    .findFirst()
+                    .orElse(null);
+            if (category == null) {
+                category = new PackingCategory(newItem.category().trim(), new ArrayList<>());
+                categories.add(category);
+            }
+            List<String> existing = category.getItems().stream().map(PackingItem::getName).toList();
+            if (containsName(existing, newItem.name())) {
+                skipped.add(newItem);
+                continue;
+            }
+            PackingItem item = new PackingItem(PackingItem.newId(), newItem.name().trim(), false,
+                    newItem.quantity(), blankToNull(newItem.note()), newItem.inventoryItemId());
+            category.getItems().add(item);
+            added.add(item);
+        }
+        if (!added.isEmpty()) {
+            trip.setCategories(categories);
+            trip.setUpdatedAt(null);
+            packingTripRepository.save(trip);
+            mergeIntoDefault(userId, trip.getLocationId(), trip.getSeason(), trip.getCategories());
+        }
+        return new AddItemsResult(trip, added, skipped);
+    }
+
+    /**
+     * Changes one item, found by its id among the user's trips. Null arguments
+     * mean "keep"; an empty note clears it, and quantity 0 clears the quantity.
+     */
+    public PackingItem updateItem(String userId, String itemId, String name, Integer quantity, String note, Boolean checked) {
+        PackingTrip trip = requireTripContainingItem(userId, itemId);
+        PackingItem item = findItem(trip, itemId).orElseThrow();
+        if (name != null && !name.isBlank()) {
+            item.setName(name.trim());
+        }
+        if (quantity != null) {
+            item.setQuantity(quantity <= 0 ? null : quantity);
+        }
+        if (note != null) {
+            item.setNote(blankToNull(note));
+        }
+        if (checked != null) {
+            item.setChecked(checked);
+        }
+        trip.setUpdatedAt(null);
+        packingTripRepository.save(trip);
+        if (name != null) {
+            mergeIntoDefault(userId, trip.getLocationId(), trip.getSeason(), trip.getCategories());
+        }
+        return item;
+    }
+
+    /** Removes items by id (across the user's trips). Returns the ids that were not found. */
+    public List<String> removeItems(String userId, List<String> itemIds) {
+        Set<String> remaining = new LinkedHashSet<>(itemIds);
+        for (PackingTrip trip : packingTripRepository.findByUser(userId)) {
+            boolean changed = false;
+            for (PackingCategory category : trip.getCategories()) {
+                List<PackingItem> kept = new ArrayList<>();
+                for (PackingItem item : category.getItems()) {
+                    if (item.getId() != null && remaining.remove(item.getId())) {
+                        changed = true;
+                    } else {
+                        kept.add(item);
+                    }
+                }
+                category.setItems(kept);
+            }
+            if (changed) {
+                trip.setUpdatedAt(null);
+                packingTripRepository.save(trip);
+            }
+            if (remaining.isEmpty()) {
+                break;
+            }
+        }
+        return List.copyOf(remaining);
+    }
+
+    /** Unchecks every item, keeping items, categories, date and note. */
+    public PackingTrip clearChecks(String userId, String tripId) {
+        PackingTrip trip = getTrip(userId, tripId);
+        trip.getCategories().forEach(c -> c.getItems().forEach(i -> i.setChecked(false)));
+        trip.setUpdatedAt(null);
+        packingTripRepository.save(trip);
+        return trip;
+    }
+
+    private PackingTrip requireTripContainingItem(String userId, String itemId) {
+        return packingTripRepository.findByUser(userId).stream()
+                .filter(t -> findItem(t, itemId).isPresent())
+                .findFirst()
+                .orElseThrow(() -> new ResponseStatusException(NOT_FOUND, "Packing item not found: " + itemId));
+    }
+
+    private static Optional<PackingItem> findItem(PackingTrip trip, String itemId) {
+        return trip.getCategories().stream()
+                .flatMap(c -> c.getItems().stream())
+                .filter(i -> itemId.equals(i.getId()))
+                .findFirst();
+    }
+
+    /** Assigns ids to items stored before ids existed, and saves if any were missing. */
+    private void ensureItemIds(PackingTrip trip) {
+        boolean changed = false;
+        for (PackingCategory category : trip.getCategories()) {
+            for (PackingItem item : category.getItems()) {
+                if (item.getId() == null) {
+                    item.setId(PackingItem.newId());
+                    changed = true;
+                }
+            }
+        }
+        if (changed) {
+            packingTripRepository.save(trip);
+        }
+    }
+
+    private static List<PackingCategory> mutableCopy(List<PackingCategory> categories) {
+        List<PackingCategory> copy = new ArrayList<>();
+        for (PackingCategory c : categories) {
+            copy.add(new PackingCategory(c.getCategory(), new ArrayList<>(c.getItems())));
+        }
+        return copy;
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
     }
 
     private PackingTrip newTrip(String userId, Location location, Season season, String tripDate) {
@@ -251,7 +432,9 @@ public class PackingListService {
 
     private static PackingCategory fromDto(PackingCategoryDto dto) {
         List<PackingItem> items = dto.items().stream()
-                .map(i -> new PackingItem(i.name(), i.checked(), null))
+                .map(i -> new PackingItem(
+                        i.id() == null || i.id().isBlank() ? PackingItem.newId() : i.id(),
+                        i.name(), i.checked(), i.quantity(), blankToNull(i.note()), i.inventoryItemId()))
                 .toList();
         return new PackingCategory(dto.category(), items);
     }
@@ -261,7 +444,8 @@ public class PackingListService {
                 .map(c -> new PackingCategoryDto(
                         c.getCategory(),
                         c.getItems().stream()
-                                .map(i -> new PackingItemDto(i.getName(), i.isChecked()))
+                                .map(i -> new PackingItemDto(i.getId(), i.getName(), i.isChecked(),
+                                        i.getQuantity(), i.getNote(), i.getSourceInventoryItemId()))
                                 .toList()
                 ))
                 .toList();

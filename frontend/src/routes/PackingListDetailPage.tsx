@@ -59,6 +59,25 @@ export default function PackingListDetailPage() {
       .catch(() => setError("Klarte ikke å laste pakkelisten."));
   }, [locationId, season, applyTrips]);
 
+  // Lists can also change outside this page (e.g. an AI assistant via MCP),
+  // so refresh whenever the user comes back to the tab.
+  useEffect(() => {
+    if (!locationId || !season) return;
+    const refresh = () => {
+      if (document.visibilityState !== "visible") return;
+      packingListsApi
+        .listTrips(locationId, season)
+        .then((loaded) => applyTrips(loaded))
+        .catch(() => {});
+    };
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("focus", refresh);
+    return () => {
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [locationId, season, applyTrips]);
+
   useEffect(() => {
     if (!locationId) return;
     locationsApi
@@ -372,7 +391,11 @@ export default function PackingListDetailPage() {
                           aria-label="Nytt navn"
                         />
                       ) : (
-                        <label htmlFor={`${c.category}-${item.name}`}>{item.name}</label>
+                        <label htmlFor={`${c.category}-${item.name}`}>
+                          {item.quantity ? `${item.quantity} × ` : ""}
+                          {item.name}
+                          {item.note && <span className="card-subtitle"> · {item.note}</span>}
+                        </label>
                       )}
                       {!readOnly && (
                         <div className="row" style={{ gap: 0 }}>

@@ -35,6 +35,18 @@ public class PackingTripRepository {
         }
     }
 
+    public List<PackingTrip> findByUser(String userId) {
+        try {
+            List<QueryDocumentSnapshot> docs = firestore.collection(COLLECTION)
+                    .whereEqualTo("userId", userId)
+                    .get().get().getDocuments();
+            return docs.stream().map(d -> d.toObject(PackingTrip.class)).toList();
+        } catch (InterruptedException | ExecutionException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Failed to list packing trips for user", e);
+        }
+    }
+
     public PackingTrip findById(String id) {
         try {
             DocumentSnapshot snapshot = firestore.collection(COLLECTION).document(id).get().get();
