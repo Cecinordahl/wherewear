@@ -388,6 +388,67 @@ textarea:focus {
   height: 1.15rem;
 }
 
+/* touch-action keeps the browser from scrolling when a drag starts on the handle. */
+.drag-handle {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.drag-handle:hover {
+  color: var(--espresso);
+}
+
+.item-card.dragging,
+.category-heading.dragging {
+  opacity: 0.35;
+}
+
+.item-card-dragged {
+  cursor: grabbing;
+  /* See-through so the drop line stays visible underneath. */
+  opacity: 0.75;
+}
+
+.item-card,
+.category-section,
+.category-edge {
+  position: relative;
+}
+
+/* Where a dragged item will land, drawn in the gap above. */
+.drop-line::before,
+.drop-line-after::after {
+  content: "";
+  position: absolute;
+  top: calc(-0.3rem - 1px);
+  left: 0;
+  right: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.drop-line-after::after {
+  top: auto;
+  bottom: calc(-0.3rem - 1px);
+}
+
+/* While a category is dragged, only the headings show. */
+.folded .item-cards,
+.folded .category-edge {
+  display: none;
+}
+
+.folded .category-section {
+  margin-bottom: 0.6rem;
+}
+
+.item-card-dragged .category-title {
+  margin: 0;
+}
+
 .inline-edit {
   flex: 1;
   min-width: 0;

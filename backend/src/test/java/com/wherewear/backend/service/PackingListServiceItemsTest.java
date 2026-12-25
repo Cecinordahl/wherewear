@@ -1,5 +1,6 @@
 package com.wherewear.backend.service;
 
+import com.wherewear.backend.dto.CategoryTemplateDtos.CategoryTemplateResponse;
 import com.wherewear.backend.dto.PackingListDtos.PackingCategoryDto;
 import com.wherewear.backend.dto.PackingListDtos.PackingItemDto;
 import com.wherewear.backend.dto.PackingListDtos.PackingTripResponse;
@@ -7,6 +8,7 @@ import com.wherewear.backend.dto.PackingListDtos.SavePackingTripRequest;
 import com.wherewear.backend.model.Location;
 import com.wherewear.backend.model.PackingCategory;
 import com.wherewear.backend.model.PackingItem;
+import com.wherewear.backend.model.PackingList;
 import com.wherewear.backend.model.PackingTrip;
 import com.wherewear.backend.model.Season;
 import com.wherewear.backend.repository.InventoryItemRepository;
@@ -29,6 +31,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -237,6 +240,48 @@ class PackingListServiceItemsTest {
 
         assertThat(service.listStartedTrips(USER)).extracting(PackingTripResponse::id)
                 .containsExactly(departingToday.getId(), later.getId(), edited.getId());
+    }
+
+    @Test
+    void movedItemStaysInItsNewCategoryOnRegeneratedLists() {
+        Map<String, PackingList> defaults = new HashMap<>();
+        when(packingListRepository.findById(any())).thenAnswer(inv -> defaults.get(inv.<String>getArgument(0)));
+        doAnswer(inv -> {
+            PackingList list = inv.getArgument(0);
+            return defaults.put(list.getId(), list);
+        }).when(packingListRepository).save(any());
+        when(categoryTemplateService.listForLocationType(any(), any())).thenReturn(List.of(
+                new CategoryTemplateResponse("Klær", List.of("Genser", "Hodelykt")),
+                new CategoryTemplateResponse("Tur", List.of("Kart"))));
+        PackingTrip trip = existingTrip();
+        PackingItemDto sweater = new PackingItemDto("p1", "Genser", false, null, null, null);
+        PackingItemDto lamp = new PackingItemDto("p2", "Hodelykt", false, null, null, null);
+        PackingItemDto map = new PackingItemDto("p3", "Kart", false, null, null, null);
+
+        save(trip, List.of(sweater, lamp), List.of(map));
+        save(trip, List.of(sweater), List.of(lamp, map));
+        assertThat(itemNames(service.resetTrip(USER, trip.getId())))
+                .containsExactly(List.of("Genser"), List.of("Kart", "Hodelykt"));
+
+        // Another trip still holding it in the old category must not bring it back.
+        save(existingTrip(), List.of(sweater, lamp), List.of(map));
+        assertThat(itemNames(service.resetTrip(USER, trip.getId())))
+                .containsExactly(List.of("Genser"), List.of("Kart", "Hodelykt"));
+
+        // Moving it back undoes the move.
+        save(trip, List.of(sweater), List.of(lamp, map));
+        save(trip, List.of(sweater, lamp), List.of(map));
+        assertThat(itemNames(service.resetTrip(USER, trip.getId())))
+                .containsExactly(List.of("Genser", "Hodelykt"), List.of("Kart"));
+    }
+
+    private void save(PackingTrip trip, List<PackingItemDto> clothes, List<PackingItemDto> hiking) {
+        service.saveTrip(USER, trip.getId(), new SavePackingTripRequest(null, null, List.of(
+                new PackingCategoryDto("Klær", clothes), new PackingCategoryDto("Tur", hiking))));
+    }
+
+    private static List<List<String>> itemNames(PackingTripResponse trip) {
+        return trip.categories().stream().map(c -> c.items().stream().map(PackingItemDto::name).toList()).toList();
     }
 
     private PackingTrip existingTrip(PackingCategory... categories) {

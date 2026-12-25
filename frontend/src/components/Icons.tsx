@@ -22,6 +22,14 @@ function Svg({ size = 18, children }: IconProps & { children: React.ReactNode })
   );
 }
 
+export function GripIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M5 9h14M5 15h14" />
+    </Svg>
+  );
+}
+
 export function CameraIcon(props: IconProps) {
   return (
     <Svg {...props}>

@@ -5,7 +5,9 @@ import com.google.cloud.firestore.annotation.ServerTimestamp;
 
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * The default list for a location+season: the union of every category and
@@ -22,6 +24,10 @@ public class PackingList {
     private String locationId;
     private Season season;
     private List<PackingCategory> categories = new ArrayList<>();
+
+    // Category -> names of items the user has moved to another category, so
+    // templates and older trips don't bring them back in the old one.
+    private Map<String, List<String>> movedOut = new HashMap<>();
 
     @ServerTimestamp
     private Date generatedAt;
@@ -70,6 +76,14 @@ public class PackingList {
 
     public void setCategories(List<PackingCategory> categories) {
         this.categories = categories;
+    }
+
+    public Map<String, List<String>> getMovedOut() {
+        return movedOut;
+    }
+
+    public void setMovedOut(Map<String, List<String>> movedOut) {
+        this.movedOut = movedOut;
     }
 
     public Date getGeneratedAt() {

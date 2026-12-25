@@ -51,7 +51,7 @@ export interface CategoryTemplate {
 }
 
 export interface PackingItem {
-  // Assigned by the backend; missing only on items just added in the UI.
+  // Stable id, set by whoever adds the item (this app or the backend).
   id?: string;
   name: string;
   checked: boolean;

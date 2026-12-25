@@ -100,12 +100,14 @@ public class PackingListService {
         PackingTrip trip = requireOwnedTrip(userId, tripId);
         trip.setTripDate(request.tripDate());
         trip.setNote(request.note() == null || request.note().isBlank() ? null : request.note().trim());
-        trip.setCategories(request.categories().stream()
+        List<PackingCategory> categories = request.categories().stream()
                 .map(PackingListService::fromDto)
-                .toList());
+                .toList();
+        List<Move> moves = findMoves(trip.getCategories(), categories);
+        trip.setCategories(categories);
         trip.setUpdatedAt(null);
         packingTripRepository.save(trip);
-        mergeIntoDefault(userId, trip.getLocationId(), trip.getSeason(), trip.getCategories());
+        mergeIntoDefault(userId, trip.getLocationId(), trip.getSeason(), trip.getCategories(), moves);
         return toResponse(trip, LocalDate.now(ZONE));
     }
 
@@ -339,6 +341,11 @@ public class PackingListService {
         }
         PackingList defaults = packingListRepository.findById(PackingListRepository.idFor(userId, location.getId(), season));
         if (defaults != null) {
+            defaults.getMovedOut().forEach((category, moved) -> {
+                if (names.containsKey(category)) {
+                    names.get(category).removeIf(name -> containsName(moved, name));
+                }
+            });
             for (PackingCategory category : defaults.getCategories()) {
                 List<String> items = names.computeIfAbsent(category.getCategory(), k -> new ArrayList<>());
                 for (PackingItem item : category.getItems()) {
@@ -362,8 +369,37 @@ public class PackingListService {
         return categories;
     }
 
-    /** Adds categories/items the default list doesn't have yet. Never removes anything. */
+    private record Move(String name, String from, String to) {
+    }
+
+    /**
+     * Items (by id) that changed category. If the old category is gone the
+     * category was renamed or removed, which doesn't count as moving its items.
+     */
+    private static List<Move> findMoves(List<PackingCategory> before, List<PackingCategory> after) {
+        Map<String, String> categoryBefore = new HashMap<>();
+        before.forEach(c -> c.getItems().forEach(i -> categoryBefore.put(i.getId(), c.getCategory())));
+        Set<String> remaining = new HashSet<>();
+        after.forEach(c -> remaining.add(c.getCategory()));
+
+        List<Move> moves = new ArrayList<>();
+        for (PackingCategory category : after) {
+            for (PackingItem item : category.getItems()) {
+                String from = categoryBefore.get(item.getId());
+                if (from != null && !from.equals(category.getCategory()) && remaining.contains(from)) {
+                    moves.add(new Move(item.getName(), from, category.getCategory()));
+                }
+            }
+        }
+        return moves;
+    }
+
     private void mergeIntoDefault(String userId, String locationId, Season season, List<PackingCategory> categories) {
+        mergeIntoDefault(userId, locationId, season, categories, List.of());
+    }
+
+    /** Adds categories/items the default list doesn't have yet. Only removes an item from a category it was moved out of. */
+    private void mergeIntoDefault(String userId, String locationId, Season season, List<PackingCategory> categories, List<Move> moves) {
         String id = PackingListRepository.idFor(userId, locationId, season);
         PackingList defaults = packingListRepository.findById(id);
         if (defaults == null) {
@@ -378,8 +414,21 @@ public class PackingListService {
         for (PackingCategory category : defaults.getCategories()) {
             merged.add(new PackingCategory(category.getCategory(), new ArrayList<>(category.getItems())));
         }
-        boolean changed = false;
+        Map<String, List<String>> movedOut = new HashMap<>();
+        defaults.getMovedOut().forEach((category, names) -> movedOut.put(category, new ArrayList<>(names)));
+        for (Move move : moves) {
+            merged.stream()
+                    .filter(c -> c.getCategory().equals(move.from()))
+                    .forEach(c -> c.getItems().removeIf(i -> containsName(List.of(move.name()), i.getName())));
+            List<String> movedFrom = movedOut.computeIfAbsent(move.from(), k -> new ArrayList<>());
+            if (!containsName(movedFrom, move.name())) {
+                movedFrom.add(move.name());
+            }
+            movedOut.getOrDefault(move.to(), new ArrayList<>()).removeIf(n -> containsName(List.of(move.name()), n));
+        }
+        boolean changed = !moves.isEmpty();
         for (PackingCategory category : categories) {
+            List<String> movedElsewhere = movedOut.getOrDefault(category.getCategory(), List.of());
             PackingCategory target = merged.stream()
                     .filter(c -> c.getCategory().equals(category.getCategory()))
                     .findFirst()
@@ -391,7 +440,7 @@ public class PackingListService {
             }
             for (PackingItem item : category.getItems()) {
                 List<String> existing = target.getItems().stream().map(PackingItem::getName).toList();
-                if (!containsName(existing, item.getName())) {
+                if (!containsName(existing, item.getName()) && !containsName(movedElsewhere, item.getName())) {
                     target.getItems().add(new PackingItem(item.getName(), false, null));
                     changed = true;
                 }
@@ -401,6 +450,7 @@ public class PackingListService {
             return;
         }
         defaults.setCategories(merged);
+        defaults.setMovedOut(movedOut);
         defaults.setUpdatedAt(null);
         packingListRepository.save(defaults);
     }
