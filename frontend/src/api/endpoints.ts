@@ -76,6 +76,7 @@ export const categoryTemplatesApi = {
 };
 
 export const packingListsApi = {
+  listStarted: () => api.get<PackingTrip[]>("/api/packing-lists/trips/started"),
   listTrips: (locationId: string, season: Season) =>
     api.get<PackingTrips>(`/api/packing-lists/${locationId}/${season}/trips`),
   createTrip: (locationId: string, season: Season, tripDate: string | null) =>

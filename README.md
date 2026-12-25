@@ -135,6 +135,7 @@ Base URL: backend root. All `/api/**` routes require `Authorization: Bearer <Fir
 | GET | `/api/category-templates?locationType=...` | your template item lists |
 | PUT | `/api/category-templates?locationType=...&category=...` | replace a template's item list |
 | GET | `/api/packing-lists/{locationId}/{season}` | get (or first-time generate) a packing list |
+| GET | `/api/packing-lists/trips/started` | current lists that have a date or have been edited |
 | PUT | `/api/packing-lists/{locationId}/{season}` | save your edited list |
 | POST | `/api/packing-lists/{locationId}/{season}/reset` | regenerate from templates + inventory |
 | GET | `/api/search?q=...` | search inventory by name |

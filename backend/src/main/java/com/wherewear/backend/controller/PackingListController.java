@@ -10,6 +10,8 @@ import com.wherewear.backend.service.PackingListService;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
+
 @RestController
 @RequestMapping("/api/packing-lists")
 public class PackingListController {
@@ -18,6 +20,11 @@ public class PackingListController {
 
     public PackingListController(PackingListService packingListService) {
         this.packingListService = packingListService;
+    }
+
+    @GetMapping("/trips/started")
+    public List<PackingTripResponse> listStartedTrips() {
+        return packingListService.listStartedTrips(RequestUserContext.requireUserId());
     }
 
     @GetMapping("/{locationId}/{season}/trips")

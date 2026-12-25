@@ -76,6 +76,20 @@ public class PackingListService {
         );
     }
 
+    /**
+     * The user's current trips across all locations and seasons, soonest first.
+     * Read-only. Leaves out untouched, undated lists, since listTrips creates
+     * those automatically just from opening a season.
+     */
+    public List<PackingTripResponse> listStartedTrips(String userId) {
+        LocalDate today = LocalDate.now(ZONE);
+        return packingTripRepository.findByUser(userId).stream()
+                .filter(t -> !isPast(t, today) && isStarted(t))
+                .sorted(SOONEST_FIRST)
+                .map(t -> toResponse(t, today))
+                .toList();
+    }
+
     public PackingTripResponse createTrip(String userId, String locationId, Season season, String tripDate) {
         Location location = requireOwnedLocation(userId, locationId);
         return toResponse(newTrip(userId, location, season, tripDate), LocalDate.now(ZONE));
@@ -397,6 +411,17 @@ public class PackingListService {
 
     private static boolean isPast(PackingTrip trip, LocalDate today) {
         return trip.getTripDate() != null && LocalDate.parse(trip.getTripDate()).isBefore(today);
+    }
+
+    /**
+     * Checked items can't be used here: generated lists already have items
+     * checked when they match the inventory. Both timestamps are set by the
+     * same write on creation, so they only differ once the trip is edited.
+     */
+    private static boolean isStarted(PackingTrip trip) {
+        boolean edited = trip.getCreatedAt() != null && trip.getUpdatedAt() != null
+                && trip.getUpdatedAt().after(trip.getCreatedAt());
+        return trip.getTripDate() != null || edited;
     }
 
     private static InventoryItem findMatch(String templateItemName, List<InventoryItem> inventory) {

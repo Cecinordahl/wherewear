@@ -1,18 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { locationsApi, packingListsApi } from "../api/endpoints";
 import type { PackingTrip, PackingTrips, Season } from "../types";
 import { SEASON_LABELS } from "../types";
 import { PencilIcon, TrashIcon } from "../components/Icons";
-
-function formatTripDate(tripDate: string | null): string {
-  if (!tripDate) return "Uten dato";
-  return new Date(`${tripDate}T00:00`).toLocaleDateString("nb-NO", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-  });
-}
+import { formatTripDate } from "../utils/date";
 
 function todayIso(): string {
   const now = new Date();
@@ -24,7 +16,9 @@ export default function PackingListDetailPage() {
   const { locationId, season } = useParams<{ locationId: string; season: Season }>();
   const [locationName, setLocationName] = useState<string | null>(null);
   const [trips, setTrips] = useState<PackingTrips | null>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [searchParams] = useSearchParams();
+  // ?trip= preselects a list, e.g. when coming from the started lists on the overview.
+  const [selectedId, setSelectedId] = useState<string | null>(searchParams.get("trip"));
   const [error, setError] = useState<string | null>(null);
   const [newItemNames, setNewItemNames] = useState<Record<string, string>>({});
   const [newCategoryName, setNewCategoryName] = useState("");

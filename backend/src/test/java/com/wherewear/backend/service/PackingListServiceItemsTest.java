@@ -19,7 +19,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -214,6 +216,27 @@ class PackingListServiceItemsTest {
         assertThat(kept.getNote()).isEqualTo("tykke");
         assertThat(kept.getSourceInventoryItemId()).isEqualTo("inv-1");
         assertThat(response.categories().get(0).items().get(1).id()).isNotBlank();
+    }
+
+    @Test
+    void startedTripsAreDatedOrEditedAndSoonestFirst() {
+        LocalDate today = LocalDate.now(PackingListService.ZONE);
+        PackingTrip untouched = existingTrip(new PackingCategory("Tur", new ArrayList<>(List.of(
+                new PackingItem("p1", "Ullsokker", true, null, null, "inv-1")))));
+        untouched.setCreatedAt(new Date(1000));
+        untouched.setUpdatedAt(new Date(1000));
+        PackingTrip edited = existingTrip();
+        edited.setCreatedAt(new Date(1000));
+        edited.setUpdatedAt(new Date(2000));
+        PackingTrip later = existingTrip();
+        later.setTripDate(today.plusDays(10).toString());
+        PackingTrip departingToday = existingTrip();
+        departingToday.setTripDate(today.toString());
+        PackingTrip past = existingTrip();
+        past.setTripDate(today.minusDays(1).toString());
+
+        assertThat(service.listStartedTrips(USER)).extracting(PackingTripResponse::id)
+                .containsExactly(departingToday.getId(), later.getId(), edited.getId());
     }
 
     private PackingTrip existingTrip(PackingCategory... categories) {
